@@ -1,9 +1,37 @@
-import os, asyncio, tempfile, requests, yt_dlp
+import os, asyncio, tempfile, random, requests, yt_dlp
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (ApplicationBuilder, CallbackQueryHandler,
     CommandHandler, ContextTypes, MessageHandler, filters)
 
 TOKEN = os.environ["BOT_TOKEN"]
+NAME = "Abosalah"
+
+LINES = [
+    "🎧 اختار وسيب الباقي على {n}",
+    "🎶 من عند {n}، والموسيقى بتوصل",
+    "✨ بوت {n} بيقولك: اسمع بقلبك",
+    "🔥 اختار الأحلى، وبصمة {n} موجودة",
+    "🎵 {n} جهزلك الأغنية، دوس بس",
+    "💿 كل أغنية بتتحمل بحب من {n}",
+    "🎤 الأغنية بتاعتك على بعد ضغطة، تحيات {n}",
+    "🌙 اسمع وانسى الدنيا، مع {n}",
+    "🚀 أسرع تحميل بإشراف {n}",
+    "💎 اختيارك حلو، و{n} موافق",
+    "🎸 نغمة تحلي يومك من {n}",
+    "🥁 جاهز؟ اختار، و{n} يشتغل",
+    "📻 إذاعة {n} للأغاني على طول",
+    "🎹 مزاجك عالي، وبوت {n} معاك",
+    "☕ اطلب أغنيتك، و{n} عليه الباقي",
+    "🌟 أغاني من القلب، من {n}",
+    "🎼 اختار اللي يريّح دماغك، مع {n}",
+    "🕺 افرح، وخلي {n} يظبط لك الموسيقى",
+    "🎧 سماعتك جاهزة؟ {n} جهز الأغنية",
+    "🔊 علّي الصوت، {n} وصّلها لك",
+    "🌈 كل يوم أغنية جديدة مع {n}",
+    "💫 {n} مش بيخلي مزاجك يقع",
+    "🎶 اختار واستمتع، تقديم {n}",
+    "🏆 أحلى اختيار من أحلى بوت، {n}",
+]
 
 def deezer_search(q):
     r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 8}, timeout=15)
@@ -35,7 +63,9 @@ async def search(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     buttons = [[InlineKeyboardButton(
         f'{t["artist"]["name"]} - {t["title"]}'[:60],
         callback_data=f't:{t["id"]}')] for t in results]
-    await update.message.reply_text("اختار الأغنية:", reply_markup=InlineKeyboardMarkup(buttons))
+    await update.message.reply_text(
+        "اختار الأغنية:\n\n" + random.choice(LINES).format(n=NAME),
+        reply_markup=InlineKeyboardMarkup(buttons))
 
 async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
