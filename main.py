@@ -1,274 +1,310 @@
 
 import os
 import re
-import math
-import base64
 import asyncio
 import tempfile
 import subprocess
-from pathlib import Path
-
 import requests
+import textwrap
+
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message, FSInputFile
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
-from PIL import Image
 from gtts import gTTS
-from mutagen.mp3 import MP3
+from PIL import Image, ImageDraw, ImageFont
 import imageio_ffmpeg
 
 
-# ==========================================
-# ABOSALAH STUDIO - AI CINEMATIC REELS
-# ==========================================
+# =====================================
+# ABOSALAH STUDIO - CINEMATIC REELS
+# =====================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
-CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
-CLOUDFLARE_MODEL_ID = os.getenv(
+CF_ACCOUNT = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+CF_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
+
+VIDEO_MODEL = os.getenv(
+    "VIDEO_MODEL_ID",
+    "xai/grok-imagine-video"
+)
+
+IMAGE_MODEL = os.getenv(
     "CLOUDFLARE_MODEL_ID",
     "@cf/black-forest-labs/flux-2-klein-9b"
 )
 
-if not BOT_TOKEN:
-    raise RuntimeError("BOT_TOKEN غير موجود")
+if not all([BOT_TOKEN, CF_ACCOUNT, CF_TOKEN]):
+    raise RuntimeError("Missing environment variables")
 
-if not CLOUDFLARE_ACCOUNT_ID:
-    raise RuntimeError("CLOUDFLARE_ACCOUNT_ID غير موجود")
-
-if not CLOUDFLARE_API_TOKEN:
-    raise RuntimeError("CLOUDFLARE_API_TOKEN غير موجود")
-
-if not CLOUDFLARE_MODEL_ID.startswith("@cf/"):
-    CLOUDFLARE_MODEL_ID = "@cf/" + CLOUDFLARE_MODEL_ID.lstrip("/")
-
-bot = Bot(
-    token=BOT_TOKEN,
-    default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+VIDEO_URL = (
+    f"https://api.cloudflare.com/client/v4/accounts/"
+    f"{CF_ACCOUNT}/ai/run"
 )
 
-dp = Dispatcher()
+IMAGE_URL = (
+    f"https://api.cloudflare.com/client/v4/accounts/"
+    f"{CF_ACCOUNT}/ai/run/{IMAGE_MODEL}"
+)
 
 WIDTH = 720
 HEIGHT = 1280
-FPS = 24
 MAX_SCENES = 8
-MAX_STORY_LENGTH = 2500
+MAX_STORY = 2500
 MAX_VIDEO_SIZE = 45 * 1024 * 1024
 
-CF_URL = (
-    "https://api.cloudflare.com/client/v4/accounts/"
-    f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/{CLOUDFLARE_MODEL_ID}"
+bot = Bot(
+    BOT_TOKEN,
+    default=DefaultBotProperties(
+        parse_mode=ParseMode.HTML
+    )
 )
 
+dp = Dispatcher()
 generation_lock = asyncio.Lock()
 
 
-# ==========================================
-# STORY SEGMENTATION
-# ==========================================
+# =====================================
+# STORY SCENES
+# =====================================
 
 def split_story(story):
 
-    sentences = re.split(
+    parts = re.split(
         r"(?<=[.!؟?])\s+|\n+",
         story.strip()
     )
 
-    sentences = [
-        s.strip()
-        for s in sentences
-        if s.strip()
-    ]
+    parts = [x.strip() for x in parts if x.strip()]
 
-    if not sentences:
+    if not parts:
         return []
 
-    if len(sentences) == 1 and len(sentences[0]) > 350:
+    if len(parts) == 1 and len(parts[0]) > 300:
+        parts = textwrap.wrap(parts[0], 250)
 
-        sentence = sentences[0]
+    count = min(MAX_SCENES, len(parts))
+    size = max(1, (len(parts) + count - 1) // count)
 
-        sentences = [
-            sentence[i:i + 300]
-            for i in range(0, len(sentence), 300)
-        ]
-
-    count = min(MAX_SCENES, len(sentences))
-
-    group_size = math.ceil(len(sentences) / count)
-
-    scenes = []
-
-    for i in range(0, len(sentences), group_size):
-
-        scenes.append(
-            " ".join(sentences[i:i + group_size])
-        )
-
-    return scenes[:MAX_SCENES]
+    return [
+        " ".join(parts[i:i + size])
+        for i in range(0, len(parts), size)
+    ][:MAX_SCENES]
 
 
-# ==========================================
-# CINEMATIC PROMPT ENGINE
-# ==========================================
+# =====================================
+# CINEMATIC PROMPTS
+# =====================================
 
-def build_prompt(scene, number, total):
+def build_video_prompt(scene, index, total):
 
     return f"""
-Create an exceptionally realistic cinematic movie frame.
+Create a photorealistic live action movie scene.
 
-STORY:
+STORY EVENT:
 {scene}
 
-SCENE:
-{number} of {total}
+SHOT {index} OF {total}.
 
-STYLE:
-Photorealistic live-action cinema.
-Real human faces and natural anatomy.
-Realistic skin and clothing.
-Professional movie cinematography.
-Dramatic natural lighting.
+VISUAL STYLE:
+Ultra realistic cinematic movie.
+Real human actors.
+Natural skin and facial expressions.
+Professional Hollywood cinematography.
 Detailed realistic environments.
-Beautiful cinematic color grading.
-35mm film camera appearance.
-High quality movie production.
+Dramatic lighting.
+Natural body movements.
+Realistic physics.
 
-CHARACTER CONTINUITY:
-If a reference image is supplied, preserve the
-same recognizable character identity, facial
-features, age and clothing style.
+CHARACTERS:
+Show multiple people when appropriate.
+Give every character a distinct face,
+age, hairstyle and clothing.
+Keep character appearances consistent.
+Show natural interactions between actors.
+Characters should look at each other
+when they speak.
+Show expressive faces and gestures.
 
-SCENE DIRECTION:
-Show the exact action described in the story.
-Use a suitable camera angle and emotional
-expression.
+ACTION:
+The characters must physically move.
+Walking, turning, speaking, reacting,
+moving hands and interacting naturally.
+Use dynamic camera movements.
+No slideshow.
+No still-image animation.
+No frozen characters.
+
+DIALOGUE:
+When the story includes dialogue,
+show the appropriate character speaking.
+Use natural conversational expressions.
+Generate synchronized environmental audio
+and dialogue where supported.
+
+CAMERA:
+Professional cinematic tracking shots.
+Natural camera motion.
+Medium shots and close ups.
+Smooth transitions.
 
 FORMAT:
-Vertical portrait 9:16 composition.
-Designed for cinematic social media Reels.
-
-STRICT RULES:
+Vertical 9:16.
+Social media Reel.
+720p.
+Five seconds.
 No text.
 No subtitles.
-No logos.
 No watermark.
-No borders.
-No collage.
-No cartoon.
-No anime.
-No illustration.
 """
 
 
-# ==========================================
-# FLUX.2 KLEIN 9B
-# ==========================================
+# =====================================
+# CLOUDFLARE VIDEO GENERATION
+# =====================================
 
-def generate_flux(prompt, output_path, reference=None):
+def generate_video(prompt, output):
 
-    files = {
-        "prompt": (None, prompt),
-        "width": (None, str(WIDTH)),
-        "height": (None, str(HEIGHT))
-    }
+    response = requests.post(
+        VIDEO_URL,
+        headers={
+            "Authorization": f"Bearer {CF_TOKEN}",
+            "Content-Type": "application/json"
+        },
+        json={
+            "model": VIDEO_MODEL,
+            "input": {
+                "prompt": prompt,
+                "aspect_ratio": "9:16",
+                "duration": 5,
+                "resolution": "720p"
+            }
+        },
+        timeout=(60, 600)
+    )
 
-    reference_file = None
-
-    try:
-
-        if reference and Path(reference).exists():
-
-            reference_file = open(reference, "rb")
-
-            files["input_image_0"] = (
-                "reference.png",
-                reference_file,
-                "image/png"
-            )
-
-        response = requests.post(
-            CF_URL,
-            headers={
-                "Authorization":
-                f"Bearer {CLOUDFLARE_API_TOKEN}"
-            },
-            files=files,
-            timeout=(30, 240)
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Video API error {response.status_code}: "
+            f"{response.text[:1500]}"
         )
 
-        if response.status_code >= 400:
+    data = response.json()
 
-            raise RuntimeError(
-                f"Cloudflare HTTP {response.status_code}: "
-                f"{response.text[:1500]}"
-            )
+    if data.get("success") is False:
+        raise RuntimeError(str(data.get("errors")))
 
-        payload = response.json()
+    result = data.get("result", data)
 
-        if payload.get("success") is False:
+    video_url = result.get("video")
 
-            raise RuntimeError(
-                f"Cloudflare error: {payload.get('errors')}"
-            )
-
-        result = payload.get("result", payload)
-
-        image_data = result.get("image")
-
-        if not image_data:
-
-            raise RuntimeError(
-                "Cloudflare did not return an image"
-            )
-
-        if image_data.startswith("data:"):
-
-            image_data = image_data.split(",", 1)[1]
-
-        image_bytes = base64.b64decode(image_data)
-
-        with open(output_path, "wb") as f:
-
-            f.write(image_bytes)
-
-        with Image.open(output_path) as img:
-
-            img.verify()
-
-        return output_path
-
-    finally:
-
-        if reference_file:
-
-            reference_file.close()
-
-
-# ==========================================
-# REFERENCE IMAGE
-# ==========================================
-
-def create_reference(source, destination):
-
-    with Image.open(source) as image:
-
-        image = image.convert("RGB")
-
-        image.thumbnail(
-            (480, 480),
-            Image.Resampling.LANCZOS
+    if not video_url:
+        raise RuntimeError(
+            "Video model returned no video URL: "
+            + str(data)[:1000]
         )
 
-        image.save(destination, format="PNG")
+    video_response = requests.get(
+        video_url,
+        timeout=300
+    )
+
+    video_response.raise_for_status()
+
+    with open(output, "wb") as f:
+        f.write(video_response.content)
+
+    if not Path(output).exists() or Path(output).stat().st_size < 1000:
+        raise RuntimeError("Invalid generated video")
+
+    return output
 
 
-# ==========================================
+# =====================================
+# ARABIC SUBTITLES
+# =====================================
+
+def make_subtitle(text, output):
+
+    image = Image.new(
+        "RGBA",
+        (WIDTH, 230),
+        (0, 0, 0, 0)
+    )
+
+    draw = ImageDraw.Draw(image)
+
+    font_paths = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"
+    ]
+
+    font = None
+
+    for path in font_paths:
+        if os.path.exists(path):
+            font = ImageFont.truetype(path, 35)
+            break
+
+    if font is None:
+        font = ImageFont.load_default()
+
+    words = text.split()
+    lines = []
+    current = ""
+
+    for word in words:
+        test = (current + " " + word).strip()
+
+        if draw.textbbox((0, 0), test, font=font)[2] > 640:
+            if current:
+                lines.append(current)
+            current = word
+        else:
+            current = test
+
+    if current:
+        lines.append(current)
+
+    lines = lines[-3:]
+
+    y = 35
+
+    for line in lines:
+        try:
+            draw.text(
+                (WIDTH // 2, y),
+                line,
+                font=font,
+                fill="white",
+                stroke_width=3,
+                stroke_fill="black",
+                anchor="mt",
+                direction="rtl"
+            )
+        except (TypeError, ValueError):
+            draw.text(
+                (20, y),
+                line,
+                font=font,
+                fill="white",
+                stroke_width=3,
+                stroke_fill="black"
+            )
+
+        y += 52
+
+    image.save(output)
+
+
+# =====================================
 # FFMPEG
-# ==========================================
+# =====================================
 
 def run_ffmpeg(command):
 
@@ -279,59 +315,51 @@ def run_ffmpeg(command):
         text=True
     )
 
-    if result.returncode != 0:
-
-        raise RuntimeError(
-            "FFmpeg error: " +
-            (result.stderr[-2000:] if result.stderr else "")
-        )
+    if result.returncode:
+        raise RuntimeError(result.stderr[-2500:])
 
 
-def make_clip(ffmpeg, image, output, duration):
-
-    frames = max(1, int(duration * FPS))
-
-    zoom = (
-        "zoompan="
-        "z='min(zoom+0.00045,1.07)':"
-        "x='iw/2-(iw/zoom/2)':"
-        "y='ih/2-(ih/zoom/2)':"
-        f"d={frames}:"
-        f"s={WIDTH}x{HEIGHT}:"
-        f"fps={FPS},"
-        "format=yuv420p"
-    )
+def prepare_clip(ffmpeg, source, subtitle, output):
 
     command = [
         ffmpeg,
         "-y",
+        "-i", str(source),
         "-loop", "1",
-        "-i", str(image),
-        "-vf", zoom,
-        "-t", str(duration),
-        "-r", str(FPS),
-        "-an",
+        "-i", str(subtitle),
+        "-filter_complex",
+        (
+            "[0:v]scale=720:1280:"
+            "force_original_aspect_ratio=increase,"
+            "crop=720:1280[v];"
+            "[v][1:v]overlay=0:1020:shortest=1,"
+            "format=yuv420p[out]"
+        ),
+        "-map", "[out]",
+        "-map", "0:a?",
+        "-t", "5",
         "-c:v", "libx264",
         "-preset", "veryfast",
-        "-crf", "27",
-        "-pix_fmt", "yuv420p",
+        "-crf", "24",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-shortest",
         str(output)
     ]
 
     run_ffmpeg(command)
 
 
-# ==========================================
-# MOVIE GENERATION
-# ==========================================
+# =====================================
+# CREATE COMPLETE REEL
+# =====================================
 
 def create_movie(story, output):
 
     scenes = split_story(story)
 
     if not scenes:
-
-        raise ValueError("القصة فارغة")
+        raise ValueError("Empty story")
 
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
@@ -339,192 +367,112 @@ def create_movie(story, output):
 
         temp = Path(folder)
 
-        audio = temp / "narration.mp3"
+        clips = []
 
-        audio_ready = False
-        audio_duration = 0
+        # Generate Arabic narration
 
-        # Arabic narration
+        narration = temp / "narration.mp3"
 
-        try:
+        gTTS(
+            text=story,
+            lang="ar",
+            slow=False
+        ).save(str(narration))
 
-            gTTS(
-                text=story,
-                lang="ar",
-                slow=False
-            ).save(str(audio))
+        # Generate every moving scene
 
-            audio_duration = MP3(str(audio)).info.length
+        for i, scene in enumerate(scenes, 1):
 
-            audio_ready = audio_duration > 0
+            print(f"Generating video scene {i}/{len(scenes)}")
 
-        except Exception as error:
-
-            print("TTS ERROR:", repr(error))
-
-        # Scene durations
-
-        if audio_ready:
-
-            weights = [
-                max(1, len(s))
-                for s in scenes
-            ]
-
-            total = sum(weights)
-
-            durations = [
-                max(2.5, audio_duration * w / total)
-                for w in weights
-            ]
-
-            scale = (
-                audio_duration + 0.2
-            ) / sum(durations)
-
-            durations = [
-                d * scale
-                for d in durations
-            ]
-
-        else:
-
-            durations = [5.5] * len(scenes)
-
-        # Generate FLUX images
-
-        images = []
-
-        previous_reference = None
-
-        for index, scene in enumerate(scenes, start=1):
-
-            image_path = temp / f"scene_{index}.png"
-
-            prompt = build_prompt(
+            prompt = build_video_prompt(
                 scene,
-                index,
+                i,
                 len(scenes)
             )
 
-            print(
-                f"Generating scene {index}/{len(scenes)}"
-            )
+            raw_video = temp / f"raw_{i}.mp4"
+            subtitle = temp / f"subtitle_{i}.png"
+            clip = temp / f"clip_{i}.mp4"
 
-            generate_flux(
-                prompt,
-                image_path,
-                previous_reference
-            )
+            generate_video(prompt, raw_video)
 
-            images.append(image_path)
+            make_subtitle(scene, subtitle)
 
-            reference_path = (
-                temp / f"reference_{index}.png"
-            )
-
-            create_reference(
-                image_path,
-                reference_path
-            )
-
-            previous_reference = reference_path
-
-        # Create moving clips
-
-        clips = []
-
-        for index, (image, duration) in enumerate(
-            zip(images, durations),
-            start=1
-        ):
-
-            clip = temp / f"clip_{index}.mp4"
-
-            make_clip(
+            prepare_clip(
                 ffmpeg,
-                image,
-                clip,
-                duration
+                raw_video,
+                subtitle,
+                clip
             )
 
             clips.append(clip)
 
-        # Join clips
+        # Join scenes
 
         concat = temp / "clips.txt"
 
         with open(concat, "w", encoding="utf-8") as f:
-
             for clip in clips:
+                f.write(f"file '{clip}'\n")
 
-                safe_path = str(clip).replace(
-                    "'", "'\\''"
-                )
+        joined = temp / "joined.mp4"
 
-                f.write(
-                    f"file '{safe_path}'\n"
-                )
-
-        command = [
+        run_ffmpeg([
             ffmpeg,
             "-y",
             "-f", "concat",
             "-safe", "0",
-            "-i", str(concat)
-        ]
+            "-i", str(concat),
+            "-c", "copy",
+            str(joined)
+        ])
 
-        if audio_ready:
+        # Mix original generated audio with narrator
 
-            command += [
-                "-i", str(audio)
-            ]
-
-        command += [
-            "-c:v", "copy"
-        ]
-
-        if audio_ready:
-
-            command += [
-                "-c:a", "aac",
-                "-b:a", "128k",
-                "-shortest"
-            ]
-
-        else:
-
-            command += ["-an"]
-
-        command += [
+        run_ffmpeg([
+            ffmpeg,
+            "-y",
+            "-i", str(joined),
+            "-i", str(narration),
+            "-filter_complex",
+            (
+                "[0:a]volume=0.35[a0];"
+                "[1:a]volume=1.0[a1];"
+                "[a0][a1]amix=inputs=2:"
+                "duration=longest:dropout_transition=2[a]"
+            ),
+            "-map", "0:v",
+            "-map", "[a]",
+            "-c:v", "copy",
+            "-c:a", "aac",
+            "-b:a", "160k",
+            "-shortest",
             "-movflags", "+faststart",
             str(output)
-        ]
+        ])
 
-        run_ffmpeg(command)
-
-    return len(scenes), audio_ready
+    return len(scenes)
 
 
-# ==========================================
-# TELEGRAM BOT
-# ==========================================
+# =====================================
+# TELEGRAM
+# =====================================
 
 @dp.message(CommandStart())
 async def start(message: Message):
 
-    name = message.from_user.first_name or "صديقي"
-
     await message.answer(
-        f"🎬 أهلاً بيك يا <b>{name}</b>!\n\n"
-        "❤️ نورت Abosalah Studio\n\n"
-        "أنا استوديو تحويل القصص إلى أفلام Reels.\n\n"
-        "📖 ابعتلي قصتك.\n"
-        "🎞️ هقسمها لمشاهد سينمائية.\n"
-        "🖼️ هولّد صور واقعية باستخدام FLUX.\n"
-        "🎙️ هضيف راوي عربي.\n"
-        "📱 وهتستلم فيديو عمودي.\n\n"
-        "✨ يلا نبدأ!"
+        "🎬 <b>ABOSALAH STUDIO</b>\n\n"
+        "❤️ أهلاً بيك في استوديو الأفلام السينمائية.\n\n"
+        "📖 ابعت قصتك.\n"
+        "🎥 هنحوّلها لمشاهد فيديو متحركة.\n"
+        "👥 شخصيات متعددة.\n"
+        "💬 كتابة عربية على المشاهد.\n"
+        "🎙️ راوي عربي.\n"
+        "🔊 صوت ومؤثرات من محرك الفيديو.\n"
+        "📱 Reel عمودي 9:16.\n\n"
+        "✨ ابعت القصة للبدء."
     )
 
 
@@ -534,83 +482,58 @@ async def receive_story(message: Message):
     story = message.text.strip()
 
     if story.startswith("/"):
-
         return
 
     if len(story) < 50:
-
-        await message.answer(
-            "❤️ ابعتلي قصة أطول شوية، "
-            "على الأقل 50 حرف."
-        )
-
+        await message.answer("اكتب قصة أطول شوية ❤️")
         return
 
-    if len(story) > MAX_STORY_LENGTH:
-
-        await message.answer(
-            "⚠️ اختصر القصة إلى 2500 حرف."
-        )
-
+    if len(story) > MAX_STORY:
+        await message.answer("القصة طويلة جداً. الحد 2500 حرف.")
         return
 
     if generation_lock.locked():
-
-        await message.answer(
-            "⏳ فيه فيلم بيتجهز حاليًا. "
-            "استنى شوية وجرب تاني."
-        )
-
+        await message.answer("⏳ فيه فيلم بيتجهز حالياً.")
         return
 
-    status = await message.answer(
-        "🎬 استلمت قصتك!\n\n"
-        "📖 جاري تقسيم الأحداث...\n"
-        "🖼️ جاري توليد المشاهد باستخدام FLUX...\n"
-        "🎙️ جاري تجهيز الراوي العربي...\n\n"
-        "قد تستغرق العملية عدة دقائق."
-    )
-
     async with generation_lock:
+
+        status = await message.answer(
+            "🎬 استلمت قصتك!\n\n"
+            "📖 جاري تقسيم المشاهد...\n"
+            "🎥 جاري توليد فيديوهات متحركة...\n"
+            "📝 جاري تجهيز الكتابة العربية...\n"
+            "🎙️ جاري تجهيز الراوي...\n\n"
+            "قد تستغرق العملية عدة دقائق."
+        )
 
         try:
 
             with tempfile.TemporaryDirectory() as folder:
 
-                output = Path(folder) / "movie.mp4"
+                output = Path(folder) / "reel.mp4"
 
-                scene_count, audio_ready = await asyncio.to_thread(
+                scene_count = await asyncio.to_thread(
                     create_movie,
                     story,
                     output
                 )
 
-                if not output.exists():
-
-                    raise RuntimeError(
-                        "لم يتم إنشاء الفيديو"
-                    )
-
                 if output.stat().st_size > MAX_VIDEO_SIZE:
-
-                    raise RuntimeError(
-                        "حجم الفيديو أكبر من الحد المسموح"
-                    )
-
-                caption = (
-                    "🎬 <b>تم إنتاج فيلمك بنجاح!</b>\n\n"
-                    f"🎞️ عدد المشاهد: {scene_count}\n"
-                    "🖼️ الصور: FLUX.2 Klein 9B\n"
-                    f"🎙️ الراوي العربي: "
-                    f"{'تمت إضافته' if audio_ready else 'غير متوفر'}\n"
-                    "📱 المقاس: Reels 9:16\n\n"
-                    "❤️ إنتاج Abosalah Studio"
-                )
+                    raise RuntimeError("Video exceeds Telegram size limit")
 
                 await bot.send_video(
                     chat_id=message.chat.id,
                     video=FSInputFile(output),
-                    caption=caption,
+                    caption=(
+                        "🎬 <b>ABOSALAH STUDIO</b>\n\n"
+                        "تم إنتاج Reel الخاص بك!\n\n"
+                        f"🎥 المشاهد: {scene_count}\n"
+                        "📱 المقاس: 9:16\n"
+                        "📝 كتابة عربية\n"
+                        "🎙️ راوي عربي\n"
+                        "❤️ استمتع بفيلمك!"
+                    ),
                     supports_streaming=True
                 )
 
@@ -618,34 +541,26 @@ async def receive_story(message: Message):
 
         except Exception as error:
 
-            print(
-                "MOVIE ERROR:",
-                repr(error)
-            )
+            print("MOVIE ERROR:", repr(error))
 
             await status.edit_text(
-                "⚠️ حصلت مشكلة أثناء إنتاج الفيلم.\n\n"
-                "راجع Railway Logs لمعرفة الخطأ.\n\n"
-                "❤️ هنحل المشكلة ونكمل التطوير."
+                "⚠️ حصل خطأ أثناء إنتاج الفيلم.\n\n"
+                f"<code>{str(error)[:1200]}</code>\n\n"
+                "راجع Railway Logs."
             )
 
 
-# ==========================================
-# START
-# ==========================================
+# =====================================
+# START BOT
+# =====================================
 
 async def main():
 
-    print("Abosalah Studio is running!")
-
-    print(
-        "Cloudflare model:",
-        CLOUDFLARE_MODEL_ID
-    )
+    print("Abosalah Studio Started!")
+    print("Video model:", VIDEO_MODEL)
 
     await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-
     asyncio.run(main())
