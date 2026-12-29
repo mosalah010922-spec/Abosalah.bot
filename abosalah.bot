@@ -1,497 +1,660 @@
 import asyncio
 import os
-import random
 import re
+import random
 import uuid
-from pathlib import Path
-from html import escape
 from urllib.parse import quote
 
 import aiohttp
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
 from aiogram.types import (
-    Message, CallbackQuery, FSInputFile,
-    InlineKeyboardMarkup, InlineKeyboardButton
+    Message,
+    CallbackQuery,
+    InlineKeyboardMarkup,
+    InlineKeyboardButton,
+    BufferedInputFile,
 )
 
-# =========================
-# الإعدادات
-# =========================
+# =====================================
+# إعدادات البوت
+# =====================================
 
-TOKEN = os.getenv("BOT_TOKEN", "PUT_YOUR_BOT_TOKEN_HERE")
+BOT_TOKEN = "PUT_YOUR_BOT_TOKEN_HERE"
+
 OWNER = "@abosaalaah"
 
-MAX_SIZE = 48 * 1024 * 1024
-BASE = Path(__file__).resolve().parent
-TEMP = BASE / "tmp"
-TEMP.mkdir(exist_ok=True)
+API_URL = "https://archive.org/advancedsearch.php"
+META_URL = "https://archive.org/metadata/"
 
+MAX_RESULTS = 10
+MAX_FILE_SIZE = 48 * 1024 * 1024
+
+bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
-session = None
-busy = set()
-favorites = {}
+
+sessions = {}
+songs_cache = {}
+
+# =====================================
+# 50 رسالة ترحيب
+# =====================================
 
 CAPTIONS = [
-    "🎶 الموسيقى بتحلي اليوم 💜",
-    "🎧 اسمع بقلبك واستمتع ✨",
-    "💜 نورت عالم الموسيقى!",
-    "🔥 اختيارك جامد يا نجم!",
-    "🎼 خلي يومك مليان موسيقى!",
-    "✨ أحلى ناس تستاهل أحلى أغاني!",
-    "🎵 استمتع باللحن يا صاحبي!",
-    "💫 الموسيقى لغة القلوب!",
-    "🎧 مزاج رايق وموسيقى حلوة!",
-    "🤍 نورت عالمنا الموسيقي!",
-    "🔥 اسمع واستمتع يا أسطورة!",
-    "🎶 كل الحب من صاحب البوت 💜",
+    "نورت البوت يا غالي ❤️",
+    "اختيارك للموسيقى دايماً مميز 🎵",
+    "وجودك عندنا يسعدنا ❤️",
+    "نتمنى لك وقتاً ممتعاً 🎧",
+    "الموسيقى أحلى بوجودك 🌹",
+    "اختار أغنيتك واستمتع 🎶",
+    "منور يا صاحب الذوق الرفيع ✨",
+    "كل أغنية وليها حكاية 🎼",
+    "استمتع بأحلى النغمات 🎹",
+    "شكراً لوجودك معانا ❤️",
+    "ذوقك يستاهل الأفضل 🎧",
+    "يومك جميل ومليان موسيقى 🌸",
+    "أهلاً بكل أصحاب الذوق 🎵",
+    "خليك دايماً مبسوط 🎉",
+    "الموسيقى لغة القلوب 💙",
+    "نورتنا يا أسطورة 👑",
+    "اختار واسمع براحتك 🎶",
+    "أحلى الأغاني لأحلى ناس ❤️",
+    "سعيدين بوجودك معانا 🌹",
+    "خلي يومك كله طرب 🎤",
+    "أهلاً بيك في عالم الموسيقى 🎧",
+    "نتمنى يعجبك اختيارنا ✨",
+    "كل الحب والتقدير ليك ❤️",
+    "استمتع بوقتك يا نجم ⭐",
+    "المزيكا بتجمعنا 🎼",
+    "منور يا غالي 🌷",
+    "خليك قريب دايماً 🎵",
+    "أغنيتك مستنياك 🎧",
+    "اختيارات جميلة ليك ❤️",
+    "أهلاً بأصحاب الذوق العالي 👑",
+    "الموسيقى أحلى رفقة 🎶",
+    "شكراً لثقتك في البوت 🌹",
+    "نتمنى لك سماع ممتع 🎧",
+    "يلا نسمع حاجة حلوة 🎵",
+    "أنت نجم البوت ⭐",
+    "كل يوم وموسيقى جديدة ❤️",
+    "نورت عالمنا الجميل 🌸",
+    "اسمع واستمتع يا باشا 🎤",
+    "أجمل التحيات ليك 💙",
+    "خليك دايماً مبسوط 🎶",
+    "وجودك شرف لينا 👑",
+    "اختيار موفق يا صديقي 🎧",
+    "المزيكا مزاج 🎼",
+    "تحية من صاحب البوت ليك ❤️",
+    "يا أهلاً وسهلاً بالنجم 🌟",
+    "نتمنى تلاقي اللي بتدور عليه 🎵",
+    "استمتع بأحلى الأوقات 🌹",
+    "أهلاً بيك في أي وقت ❤️",
+    "كل التقدير ليك يا غالي 🎧",
+    "تحياتي ليك من القلب 💙",
 ]
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 MusicBot/1.0"
-}
-
-# =========================
-# البحث
-# =========================
-
-async def get_json(url, params=None):
-    try:
-        async with session.get(
-            url,
-            params=params,
-            headers=HEADERS,
-            timeout=aiohttp.ClientTimeout(total=25)
-        ) as response:
-
-            if response.status != 200:
-                return None
-
-            return await response.json(content_type=None)
-
-    except Exception:
-        return None
-
-
-async def search_music(query):
-
-    params = [
-        ("q", f'mediatype:audio AND format:MP3 AND licenseurl:*creativecommons* AND (title:"{query}" OR creator:"{query}")'),
-        ("fl[]", "identifier"),
-        ("fl[]", "title"),
-        ("fl[]", "creator"),
-        ("rows", "15"),
-        ("output", "json")
-    ]
-
-    data = await get_json(
-        "https://archive.org/advancedsearch.php",
-        params
-    )
-
-    if not data:
-        return []
-
-    docs = data.get("response", {}).get("docs", [])
-    tracks = []
-
-    for item in docs:
-
-        ident = item.get("identifier")
-
-        if not ident:
-            continue
-
-        creator = item.get("creator", "Unknown")
-
-        if isinstance(creator, list):
-            creator = creator[0] if creator else "Unknown"
-
-        tracks.append({
-            "id": ident,
-            "title": str(item.get("title") or ident),
-            "artist": str(creator),
-            "page": f"https://archive.org/details/{ident}"
-        })
-
-    return tracks
-
-
-# =========================
-# تجهيز الأغنية
-# =========================
-
-async def get_audio(track):
-
-    ident = track["id"]
-
-    data = await get_json(
-        f"https://archive.org/metadata/{ident}"
-    )
-
-    if not data:
-        return None
-
-    # التحقق من الترخيص
-    metadata = data.get("metadata", {})
-    license_url = str(metadata.get("licenseurl", "")).lower()
-
-    if "creativecommons.org" not in license_url:
-        return None
-
-    files = data.get("files", [])
-
-    mp3_files = [
-        f for f in files
-        if str(f.get("name", "")).lower().endswith(".mp3")
-    ]
-
-    # اختيار ملف مناسب للحجم
-    mp3_files = [
-        f for f in mp3_files
-        if 0 < int(f.get("size", 0) or 0) <= MAX_SIZE
-    ]
-
-    if not mp3_files:
-        return None
-
-    best = max(
-        mp3_files,
-        key=lambda f: int(f.get("size", 0) or 0)
-    )
-
-    name = best["name"]
-
-    return (
-        f"https://archive.org/download/{ident}/"
-        + quote(name, safe="/")
-    )
-
-
-async def download_audio(url, path):
-
-    try:
-        async with session.get(
-            url,
-            headers=HEADERS,
-            timeout=aiohttp.ClientTimeout(total=180)
-        ) as response:
-
-            if response.status != 200:
-                return False
-
-            size = int(response.headers.get("Content-Length", 0))
-
-            if size > MAX_SIZE:
-                return False
-
-            total = 0
-
-            with open(path, "wb") as file:
-
-                async for chunk in response.content.iter_chunked(65536):
-
-                    total += len(chunk)
-
-                    if total > MAX_SIZE:
-                        return False
-
-                    file.write(chunk)
-
-        return path.exists() and path.stat().st_size > 2048
-
-    except Exception:
-        return False
-
-
-# =========================
-# إرسال الأغنية
-# =========================
-
-async def send_track(message, track):
-
-    user_id = message.from_user.id
-
-    if user_id in busy:
-        await message.answer("⏳ استنى التحميل الحالي يخلص يا نجم 💜")
-        return False
-
-    busy.add(user_id)
-
-    status = await message.answer(
-        f"🎧 بجهزلك أغنية {escape(track['title'])}...\n"
-        "⏳ لحظات وتكون عندك!"
-    )
-
-    path = TEMP / f"{uuid.uuid4().hex}.mp3"
-
-    try:
-
-        url = await get_audio(track)
-
-        if not url:
-            return False
-
-        success = await download_audio(url, path)
-
-        if not success:
-            return False
-
-        caption = (
-            f"{random.choice(CAPTIONS)}\n\n"
-            f"🎵 <b>{escape(track['title'])}</b>\n"
-            f"🎤 {escape(track['artist'])}\n"
-            f"📀 Internet Archive 🏛️\n"
-            f"📜 Creative Commons\n"
-            f"👤 {OWNER}"
-        )
-
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [
-                    InlineKeyboardButton(
-                        text="⭐ احفظ الأغنية",
-                        callback_data=f"fav:{track['id']}"
-                    )
-                ],
-                [
-                    InlineKeyboardButton(
-                        text="🔗 صفحة الأغنية",
-                        url=track["page"]
-                    )
-                ],
-                [
-                    InlineKeyboardButton(
-                        text="💜 المطور",
-                        url="https://t.me/" + OWNER.lstrip("@")
-                    )
-                ]
-            ]
-        )
-
-        await message.answer_audio(
-            FSInputFile(path),
-            title=track["title"][:64],
-            performer=track["artist"][:64],
-            caption=caption,
-            reply_markup=keyboard
-        )
-
-        return True
-
-    except Exception:
-        return False
-
-    finally:
-
-        path.unlink(missing_ok=True)
-        busy.discard(user_id)
-
-        try:
-            await status.delete()
-        except Exception:
-            pass
-
-
-# =========================
-# البحث والإرسال التلقائي
-# =========================
-
-@dp.message(CommandStart())
-async def start(message: Message):
-
-    keyboard = InlineKeyboardMarkup(
+# =====================================
+# 50 إيموشن
+# =====================================
+
+EMOJIS = [
+    "❤️", "🎵", "🎧", "🌹", "✨",
+    "🎶", "🎤", "👑", "⭐", "💙",
+    "🌸", "🎹", "🎼", "🎉", "🌷",
+    "🔥", "💫", "🥰", "😍", "🤍",
+    "💜", "🖤", "💚", "🧡", "💛",
+    "🌟", "🎸", "🥁", "🎺", "🎻",
+    "🎷", "🪇", "🎙️", "💎", "🦋",
+    "🌺", "🌻", "🍀", "☀️", "🌈",
+    "💐", "🕊️", "🤝", "🙌", "👏",
+    "😊", "😎", "🥳", "🤩", "💖",
+]
+
+# =====================================
+# أدوات مساعدة
+# =====================================
+
+def clean_text(text):
+    text = str(text or "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def normalize(text):
+    text = clean_text(text).lower()
+    text = re.sub(r"[^\w\s]", "", text)
+    return text
+
+
+def get_random_greeting():
+    index = random.randrange(50)
+    return f"{CAPTIONS[index]} {EMOJIS[index]}"
+
+
+def get_owner_keyboard():
+    return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="🎲 أغنية عشوائية",
-                    callback_data="random"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="⭐ مفضلتي",
-                    callback_data="favorites"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="👤 صاحب البوت",
-                    url="https://t.me/" + OWNER.lstrip("@")
+                    text="👑 اليوزر بتاعي",
+                    url="https://t.me/abosaalaah"
                 )
             ]
         ]
     )
 
+
+# =====================================
+# فحص الترخيص
+# =====================================
+
+def allowed_license(meta):
+    license_url = clean_text(
+        meta.get("metadata", {}).get("licenseurl", "")
+    ).lower()
+
+    allowed = [
+        "creativecommons.org/licenses/by/",
+        "creativecommons.org/licenses/by-sa/",
+        "creativecommons.org/publicdomain/zero/",
+        "creativecommons.org/publicdomain/mark/",
+    ]
+
+    return any(item in license_url for item in allowed)
+
+
+# =====================================
+# البحث في Internet Archive
+# =====================================
+
+async def search_archive(session, query, rows=80):
+    params = {
+        "q": f'mediatype:audio AND ({query})',
+        "fl[]": [
+            "identifier",
+            "title",
+            "creator",
+            "description",
+        ],
+        "rows": rows,
+        "page": 1,
+        "output": "json",
+    }
+
+    async with session.get(
+        API_URL,
+        params=params,
+        timeout=aiohttp.ClientTimeout(total=30)
+    ) as response:
+        response.raise_for_status()
+        data = await response.json(content_type=None)
+
+    return data.get("response", {}).get("docs", [])
+
+
+async def get_metadata(session, identifier):
+    async with session.get(
+        META_URL + quote(identifier, safe=""),
+        timeout=aiohttp.ClientTimeout(total=25)
+    ) as response:
+        if response.status != 200:
+            return None
+
+        return await response.json(content_type=None)
+
+
+# =====================================
+# اختيار الملفات الصوتية
+# =====================================
+
+def get_audio_file(meta):
+    files = meta.get("files", [])
+
+    formats = {
+        "mp3": 0,
+        "ogg": 1,
+        "flac": 2,
+        "m4a": 3,
+        "wav": 4,
+    }
+
+    candidates = []
+
+    for file in files:
+        name = file.get("name", "")
+        size = file.get("size")
+
+        extension = name.rsplit(".", 1)[-1].lower()
+
+        if extension not in formats:
+            continue
+
+        if not size:
+            continue
+
+        try:
+            size = int(size)
+        except (ValueError, TypeError):
+            continue
+
+        if size <= 0 or size > MAX_FILE_SIZE:
+            continue
+
+        if name.lower().endswith((".xml", ".torrent")):
+            continue
+
+        candidates.append((formats[extension], file))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda item: item[0])
+
+    return candidates[0][1]
+
+
+# =====================================
+# تجهيز الأغاني الصالحة
+# =====================================
+
+async def prepare_song(session, doc):
+    identifier = doc.get("identifier")
+
+    if not identifier:
+        return None
+
+    try:
+        meta = await get_metadata(session, identifier)
+
+        if not meta:
+            return None
+
+        if not allowed_license(meta):
+            return None
+
+        audio_file = get_audio_file(meta)
+
+        if not audio_file:
+            return None
+
+        metadata = meta.get("metadata", {})
+
+        title = clean_text(
+            metadata.get("title") or doc.get("title")
+        )
+
+        creator = metadata.get("creator") or doc.get("creator", "")
+
+        if isinstance(creator, list):
+            creator = ", ".join(creator)
+
+        creator = clean_text(creator)
+
+        filename = audio_file.get("name")
+
+        if not filename:
+            return None
+
+        url = (
+            "https://archive.org/download/"
+            + quote(identifier, safe="")
+            + "/"
+            + quote(filename, safe="/")
+        )
+
+        return {
+            "identifier": identifier,
+            "title": title,
+            "artist": creator,
+            "url": url,
+            "size": int(audio_file["size"]),
+        }
+
+    except Exception:
+        return None
+
+
+# =====================================
+# البحث عن عشر أغاني
+# =====================================
+
+async def search_songs(query, artist=None):
+    timeout = aiohttp.ClientTimeout(total=60)
+
+    connector = aiohttp.TCPConnector(limit=10)
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        connector=connector,
+        headers={"User-Agent": "MusicBot/1.0"}
+    ) as session:
+
+        try:
+            docs = await search_archive(session, query)
+        except Exception:
+            return [], None
+
+        semaphore = asyncio.Semaphore(8)
+
+        async def safe_prepare(doc):
+            async with semaphore:
+                return await prepare_song(session, doc)
+
+        results = await asyncio.gather(
+            *(safe_prepare(doc) for doc in docs)
+        )
+
+        valid = [
+            song for song in results
+            if song is not None
+        ]
+
+        # حذف النتائج المكررة
+        unique = {}
+
+        for song in valid:
+            unique[song["identifier"]] = song
+
+        valid = list(unique.values())
+
+        # ترتيب الأغنية المطابقة في البداية
+        normalized_query = normalize(query)
+
+        valid.sort(
+            key=lambda song: (
+                0 if normalize(song["title"]) == normalized_query else
+                1 if normalized_query in normalize(song["title"]) else
+                2
+            )
+        )
+
+        detected_artist = artist
+
+        if not detected_artist and valid:
+            detected_artist = valid[0]["artist"]
+
+        return valid, detected_artist
+
+
+# =====================================
+# إنشاء أزرار النتائج
+# =====================================
+
+def create_results_keyboard(search_id, songs):
+    keyboard = []
+
+    for index, song in enumerate(songs):
+        key = uuid.uuid4().hex[:12]
+
+        songs_cache[key] = song
+
+        keyboard.append([
+            InlineKeyboardButton(
+                text=f"🎵 {song['title'][:45]}",
+                callback_data=f"s:{key}"
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            text="🎶 لمزيد من الأغاني",
+            callback_data=f"m:{search_id}"
+        )
+    ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            text="👑 اليوزر بتاعي",
+            url="https://t.me/abosaalaah"
+        )
+    ])
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=keyboard
+    )
+
+
+# =====================================
+# عرض النتائج
+# =====================================
+
+async def show_results(message, search_id, songs):
+    if not songs:
+        await message.answer(
+            "للأسف ملقتش أغاني متاحة بترخيص يسمح بإعادة توزيعها. 😔"
+        )
+        return
+
+    keyboard = create_results_keyboard(
+        search_id,
+        songs
+    )
+
+    caption = (
+        f"🎧 لقيت لك {len(songs)} أغنية\n\n"
+        "اضغط على اسم الأغنية لتحميلها.\n\n"
+        f"{get_random_greeting()}"
+    )
+
     await message.answer(
-        "🎧 <b>أهلاً بيك في بوت الموسيقى</b> 💜\n\n"
-        "🎤 ابعت اسم الأغنية أو المطرب.\n"
-        "🔎 وأنا هدور وأبعتلك الأغنية المتاحة مباشرة!\n\n"
-        "🎶 استمتع يا نجم ✨",
+        caption,
         reply_markup=keyboard
     )
 
 
+# =====================================
+# بدء البوت
+# =====================================
+
+@dp.message(CommandStart())
+async def start(message: Message):
+    await message.answer(
+        "🎵 أهلاً بيك في بوت الأغاني ❤️\n\n"
+        "اكتب اسم المطرب أو الأغنية للبحث.\n"
+        "وهحاول أوفر لك عشر نتائج صوتية متاحة.",
+        reply_markup=get_owner_keyboard()
+    )
+
+
+# =====================================
+# استقبال البحث
+# =====================================
+
 @dp.message(F.text)
-async def search(message: Message):
+async def handle_search(message: Message):
+    query = clean_text(message.text)
 
-    query = message.text.strip()
-
-    if query.startswith("/"):
+    if not query:
         return
 
-    if len(query) < 2 or len(query) > 100:
-        await message.answer("⚠️ اكتب اسم أغنية أو مطرب بشكل صحيح.")
+    if len(query) > 150:
+        await message.answer("اكتب اسم بحث أقصر من فضلك.")
         return
 
-    status = await message.answer(
-        "🔎 بدورلك على الأغنية يا نجم... 🎧"
+    waiting = await message.answer(
+        "🔎 جاري البحث عن الأغاني..."
+    )
+
+    songs, artist = await search_songs(query)
+
+    if not songs:
+        await waiting.edit_text(
+            "ملقتش نتائج صوتية متاحة للتحميل حالياً. 😔"
+        )
+        return
+
+    search_id = uuid.uuid4().hex[:12]
+
+    sessions[search_id] = {
+        "query": query,
+        "artist": artist,
+        "songs": songs,
+        "shown": set(
+            song["identifier"] for song in songs[:10]
+        ),
+    }
+
+    await waiting.delete()
+
+    await show_results(
+        message,
+        search_id,
+        songs[:10]
+    )
+
+
+# =====================================
+# تحميل وإرسال الأغنية
+# =====================================
+
+@dp.callback_query(F.data.startswith("s:"))
+async def download_song(callback: CallbackQuery):
+    key = callback.data[2:]
+
+    song = songs_cache.get(key)
+
+    if not song:
+        await callback.answer(
+            "النتيجة انتهت، ابحث عنها مرة أخرى.",
+            show_alert=True
+        )
+        return
+
+    await callback.answer("جاري تجهيز الأغنية 🎧")
+
+    status = await callback.message.answer(
+        f"⏳ جاري تحميل: {song['title']}"
     )
 
     try:
+        timeout = aiohttp.ClientTimeout(total=180)
 
-        tracks = await search_music(query)
+        async with aiohttp.ClientSession(
+            timeout=timeout
+        ) as session:
 
-        if not tracks:
+            async with session.get(song["url"]) as response:
+                if response.status != 200:
+                    raise Exception("Download failed")
 
-            await status.edit_text(
-                "😕 ملقيتش أغنية مرخصة بالاسم ده.\n"
-                "🎤 جرب اسم تاني."
+                content = await response.read()
+
+        if not content:
+            raise Exception("Empty file")
+
+        if len(content) > MAX_FILE_SIZE:
+            raise Exception("File too large")
+
+        filename = re.sub(
+            r'[\\/*?:"<>|]',
+            "",
+            song["title"]
+        )[:70]
+
+        audio = BufferedInputFile(
+            content,
+            filename=f"{filename}.mp3"
+        )
+
+        await callback.message.answer_audio(
+            audio=audio,
+            title=song["title"],
+            performer=song["artist"],
+            caption=(
+                f"🎵 {song['title']}\n"
+                f"🎤 {song['artist']}\n\n"
+                f"{get_random_greeting()}"
             )
-            return
-
-        await status.edit_text(
-            f"🎶 لقيت {len(tracks)} نتيجة!\n"
-            "🎧 بجرب الأغاني المتاحة وببعتلك أول واحدة شغالة..."
         )
 
-        for track in tracks:
-
-            success = await send_track(message, track)
-
-            if success:
-                try:
-                    await status.delete()
-                except Exception:
-                    pass
-                return
-
-        await status.edit_text(
-            "😕 النتائج الموجودة مش متاحة للتحميل حاليًا.\n"
-            "💜 جرب اسم أغنية تانية."
-        )
+        await status.delete()
 
     except Exception:
-
         await status.edit_text(
-            "⚠️ حصل خطأ في البحث، حاول تاني."
+            "❌ الملف لم يتم تحميله، جرب أغنية أخرى."
         )
 
 
-# =========================
-# المفضلة
-# =========================
+# =====================================
+# مزيد من أغاني نفس المطرب
+# =====================================
 
-@dp.callback_query(F.data.startswith("fav:"))
-async def save_favorite(callback: CallbackQuery):
+@dp.callback_query(F.data.startswith("m:"))
+async def more_songs(callback: CallbackQuery):
+    search_id = callback.data[2:]
 
-    ident = callback.data.split(":", 1)[1]
-    user_id = callback.from_user.id
+    data = sessions.get(search_id)
 
-    favorites.setdefault(user_id, set())
-    favorites[user_id].add(ident)
-
-    await callback.answer(
-        "⭐ اتحفظت في مفضلتك!",
-        show_alert=True
-    )
-
-
-@dp.callback_query(F.data == "favorites")
-async def show_favorites(callback: CallbackQuery):
-
-    saved = favorites.get(callback.from_user.id, set())
-
-    if not saved:
+    if not data:
         await callback.answer(
-            "⭐ مفضلتك لسه فاضية!",
+            "انتهت جلسة البحث، ابحث مرة أخرى.",
             show_alert=True
         )
         return
 
     await callback.answer(
-        f"⭐ عندك {len(saved)} أغنية محفوظة.",
-        show_alert=True
+        "جاري البحث عن أغاني إضافية 🎵"
     )
 
+    artist = data.get("artist")
 
-# =========================
-# أغنية عشوائية
-# =========================
+    if not artist:
+        await callback.message.answer(
+            "مش قادر أحدد اسم المطرب لهذه النتائج."
+        )
+        return
 
-@dp.callback_query(F.data == "random")
-async def random_music(callback: CallbackQuery):
+    waiting = await callback.message.answer(
+        f"🔎 بنبحث عن أغاني إضافية لـ {artist}..."
+    )
 
-    await callback.answer("🎲 بدورلك على أغنية!")
+    # البحث باسم المطرب نفسه
+    extra_songs, _ = await search_songs(
+        f'"{artist}"',
+        artist=artist
+    )
 
-    keywords = [
-        "lofi",
-        "jazz",
-        "piano",
-        "ambient",
-        "classical",
-        "acoustic",
-        "relax"
+    shown = data["shown"]
+
+    new_songs = [
+        song for song in extra_songs
+        if song["identifier"] not in shown
     ]
 
-    query = random.choice(keywords)
+    new_songs = new_songs[:10]
 
-    tracks = await search_music(query)
+    if not new_songs:
+        await waiting.edit_text(
+            "مفيش أغاني إضافية متاحة حالياً. ❤️"
+        )
+        return
 
-    random.shuffle(tracks)
+    for song in new_songs:
+        shown.add(song["identifier"])
 
-    for track in tracks:
+    await waiting.delete()
 
-        if await send_track(callback.message, track):
-            return
-
-    await callback.message.answer(
-        "😕 مفيش أغنية متاحة دلوقتي، جرب تاني."
+    await show_results(
+        callback.message,
+        search_id,
+        new_songs
     )
 
 
-# =========================
-# التشغيل
-# =========================
+# =====================================
+# تشغيل البوت
+# =====================================
 
 async def main():
+    if (
+        not BOT_TOKEN
+        or BOT_TOKEN == "PUT_YOUR_BOT_TOKEN_HERE"
+    ):
+        print("ضع توكن البوت في BOT_TOKEN أولاً.")
+        return
 
-    global session
+    print("Music Bot Started Successfully!")
 
-    if TOKEN == "PUT_YOUR_BOT_TOKEN_HERE":
-        raise ValueError("حط توكن البوت في BOT_TOKEN الأول")
-
-    session = aiohttp.ClientSession(
-        trust_env=True
-    )
-
-    bot = Bot(
-        TOKEN,
-        default=DefaultBotProperties(
-            parse_mode=ParseMode.HTML
-        )
-    )
-
-    print("🎧 Music Bot Started Successfully!")
-
-    try:
-        await dp.start_polling(bot)
-
-    finally:
-        await session.close()
-        await bot.session.close()
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
