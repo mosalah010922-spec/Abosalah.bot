@@ -1,194 +1,372 @@
 
-import os
 import asyncio
-import random
-from pathlib import Path
+import logging
+import os
+import sqlite3
+from datetime import datetime
+from html import escape
 
-from telegram import (
-    Update,
-    InlineKeyboardButton,
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import CommandStart, Command
+from aiogram.types import (
+    Message,
+    CallbackQuery,
     InlineKeyboardMarkup,
-)
-from telegram.ext import (
-    ApplicationBuilder,
-    CommandHandler,
-    CallbackQueryHandler,
-    MessageHandler,
-    ContextTypes,
-    filters,
+    InlineKeyboardButton,
 )
 
-TOKEN = os.environ["BOT_TOKEN"]
+# ==============================
+# SUPER BOT V2 - CONFIGURATION
+# ==============================
 
-NAME = "Abosalah"
-CHAT_URL = "https://t.me/abosaalaah"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
-MUSIC_FOLDER = Path("music")
-MUSIC_FOLDER.mkdir(exist_ok=True)
+DB_NAME = "superbot.db"
 
-MAX_FILE_SIZE = 49 * 1024 * 1024
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
 
-LINES = [
-    "🎧 اسمع وانسى الدنيا مع {n}",
-    "🎶 اختار وسيب الباقي على {n}",
-    "❤️ من عند {n}، والموسيقى بتوصل",
-    "🔥 بوت {n} بيقولك اسمع بقلبك",
-    "💎 اختيارك حلو و{n} موافق",
-    "🌙 مزاجك عالي وبوت {n} معاك",
-    "✨ استمتع بأغانيك مع {n}",
-    "🚀 {n} جهزلك الأغنية",
-]
+bot = Bot(
+    token=BOT_TOKEN,
+    default=DefaultBotProperties(parse_mode=ParseMode.HTML)
+)
 
-def get_songs(query):
-    files = list(MUSIC_FOLDER.rglob("*.mp3"))
-
-    query = query.lower().strip()
-
-    return [
-        file for file in files
-        if query in file.stem.lower()
-    ][:15]
+dp = Dispatcher()
 
 
-def contact_button():
-    caption = random.choice(LINES).format(n=NAME)
+# ==============================
+# DATABASE
+# ==============================
 
-    return [
-        InlineKeyboardButton(
-            caption,
-            url=CHAT_URL
-        )
-    ]
-
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🎵 أهلاً بيك في بوت Abosalah ❤️\n\n"
-        "اكتب اسم الأغنية أو اسم المطرب للبحث.\n\n"
-        "🎧 هتقدر تحمل ملفات MP3 كاملة."
-    )
-
-
-async def search(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
-    query = update.message.text.strip()
-
-    if not query:
-        return
-
-    results = await asyncio.to_thread(get_songs, query)
-
-    if not results:
-        await update.message.reply_text(
-            "😔 ملقيتش الأغنية دي في مكتبة البوت.\n"
-            "جرب اسم تاني."
-        )
-        return
-
-    context.user_data["songs"] = [
-        str(file) for file in results
-    ]
-
-    buttons = []
-
-    for index, file in enumerate(results):
-        label = "🎧 " + file.stem[:55]
-
-        buttons.append([
-            InlineKeyboardButton(
-                label,
-                callback_data=f"song:{index}"
+def init_database():
+    with sqlite3.connect(DB_NAME) as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                first_name TEXT,
+                joined_at TEXT
             )
-        ])
+        """)
+        db.commit()
 
-    buttons.append(contact_button())
 
-    await update.message.reply_text(
-        "🎶 اختار الأغنية اللي تحب تحملها:",
-        reply_markup=InlineKeyboardMarkup(buttons)
+def save_user(user):
+    with sqlite3.connect(DB_NAME) as db:
+        db.execute("""
+            INSERT INTO users
+            (user_id, username, first_name, joined_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                username = excluded.username,
+                first_name = excluded.first_name
+        """, (
+            user.id,
+            user.username or "",
+            user.first_name or "",
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ))
+        db.commit()
+
+
+def get_user_count():
+    with sqlite3.connect(DB_NAME) as db:
+        return db.execute(
+            "SELECT COUNT(*) FROM users"
+        ).fetchone()[0]
+
+
+# ==============================
+# MAIN MENU
+# ==============================
+
+def main_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(
+                text="🧠 الذكاء الاصطناعي",
+                callback_data="menu:ai"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="🎵 عالم الموسيقى",
+                callback_data="menu:music"
+            ),
+            InlineKeyboardButton(
+                text="🛠️ الأدوات",
+                callback_data="menu:tools"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="🎮 الترفيه والألعاب",
+                callback_data="menu:games"
+            ),
+            InlineKeyboardButton(
+                text="🌍 خدمات الإنترنت",
+                callback_data="menu:internet"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="👤 حسابي",
+                callback_data="menu:profile"
+            ),
+            InlineKeyboardButton(
+                text="ℹ️ المساعدة",
+                callback_data="menu:help"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="👑 عن البوت",
+                callback_data="menu:about"
+            )
+        ]
+    ])
+
+
+def back_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(
+                text="🏠 القائمة الرئيسية",
+                callback_data="menu:home"
+            )
+        ]
+    ])
+
+
+# ==============================
+# START COMMAND
+# ==============================
+
+@dp.message(CommandStart())
+async def start_handler(message: Message):
+    save_user(message.from_user)
+
+    name = escape(message.from_user.first_name or "صديقي")
+
+    welcome = (
+        f"✨ أهلاً وسهلاً يا <b>{name}</b>! ❤️\n\n"
+        "🤖 أنت الآن داخل عالم <b>SUPER BOT</b>\n"
+        "🚀 مساعدك الذكي والمتكامل على تليجرام.\n\n"
+        "💎 اختار الخدمة اللي محتاجها من القائمة بالأسفل:\n\n"
+        "🌟 <i>سعيدين بوجودك معانا!</i>"
+    )
+
+    await message.answer(
+        welcome,
+        reply_markup=main_menu()
     )
 
 
-async def pick(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ==============================
+# MENU HANDLER
+# ==============================
 
-    query = update.callback_query
-    await query.answer()
+@dp.callback_query(F.data.startswith("menu:"))
+async def menu_handler(callback: CallbackQuery):
+
+    section = callback.data.split(":")[1]
+    user = callback.from_user
+    name = escape(user.first_name or "صديقي")
+
+    if section == "home":
+        text = (
+            f"🏠 <b>القائمة الرئيسية</b>\n\n"
+            f"أهلاً بعودتك يا <b>{name}</b> ❤️\n"
+            "اختار القسم اللي تحب تدخله:"
+        )
+        keyboard = main_menu()
+
+    elif section == "ai":
+        text = (
+            "🧠 <b>مركز الذكاء الاصطناعي</b>\n\n"
+            "✨ قريباً هتقدر تستخدم:\n"
+            "💬 المحادثة الذكية\n"
+            "✍️ كتابة المحتوى\n"
+            "🌐 الترجمة\n"
+            "📚 تلخيص النصوص\n"
+            "💻 المساعدة البرمجية"
+        )
+        keyboard = back_menu()
+
+    elif section == "music":
+        text = (
+            "🎵 <b>عالم الموسيقى</b>\n\n"
+            "🎧 مركز الموسيقى والمعلومات الفنية.\n"
+            "🎤 معلومات المطربين والفنانين.\n"
+            "🎼 اقتراحات موسيقية.\n"
+            "📀 اكتشاف أعمال جديدة.\n\n"
+            "✨ سيتم إضافة الخدمات تدريجياً."
+        )
+        keyboard = back_menu()
+
+    elif section == "tools":
+        text = (
+            "🛠️ <b>مركز الأدوات</b>\n\n"
+            "📄 تحويل النصوص والملفات.\n"
+            "🖼️ أدوات الصور.\n"
+            "🧮 أدوات الحساب.\n"
+            "📅 التاريخ والوقت.\n"
+            "📚 أدوات مساعدة متنوعة."
+        )
+        keyboard = back_menu()
+
+    elif section == "games":
+        text = (
+            "🎮 <b>قسم الترفيه والألعاب</b>\n\n"
+            "😂 نكت وفوازير.\n"
+            "🧩 ألغاز وتحديات.\n"
+            "🏆 مسابقات.\n"
+            "🎯 أسئلة متنوعة.\n\n"
+            "🔥 استعد للتحدي!"
+        )
+        keyboard = back_menu()
+
+    elif section == "internet":
+        text = (
+            "🌍 <b>خدمات الإنترنت</b>\n\n"
+            "🔎 البحث عن المعلومات.\n"
+            "🌐 معلومات المواقع.\n"
+            "📡 خدمات إلكترونية مفيدة.\n\n"
+            "✨ الخدمات هتتوفر تدريجياً."
+        )
+        keyboard = back_menu()
+
+    elif section == "profile":
+        username = (
+            f"@{escape(user.username)}"
+            if user.username else "غير محدد"
+        )
+
+        text = (
+            "👤 <b>حسابك الشخصي</b>\n\n"
+            f"🙋 الاسم: <b>{name}</b>\n"
+            f"🆔 الرقم التعريفي: <code>{user.id}</code>\n"
+            f"🔗 اسم المستخدم: {username}\n\n"
+            "💎 أهلاً بيك في SUPER BOT!"
+        )
+        keyboard = back_menu()
+
+    elif section == "help":
+        text = (
+            "ℹ️ <b>مركز المساعدة</b>\n\n"
+            "👋 أهلاً بيك!\n\n"
+            "1️⃣ اختار القسم من القائمة الرئيسية.\n"
+            "2️⃣ اضغط على الخدمة المطلوبة.\n"
+            "3️⃣ اتبع التعليمات الموجودة داخل القسم.\n\n"
+            "📩 لو واجهتك مشكلة تواصل مع صاحب البوت."
+        )
+        keyboard = back_menu()
+
+    elif section == "about":
+        text = (
+            "👑 <b>SUPER BOT V2</b>\n\n"
+            "🚀 مشروع ذكي متعدد الخدمات.\n"
+            "🧠 ذكاء اصطناعي.\n"
+            "🛠️ أدوات متنوعة.\n"
+            "🎮 ترفيه وألعاب.\n"
+            "🎵 عالم الموسيقى.\n\n"
+            "❤️ صُنع بكل حب لمستخدمينا."
+        )
+        keyboard = back_menu()
+
+    else:
+        text = "⚠️ القسم غير موجود."
+        keyboard = back_menu()
+
+    await callback.answer()
 
     try:
-        index = int(query.data.split(":")[1])
-
-        songs = context.user_data.get("songs", [])
-
-        if index < 0 or index >= len(songs):
-            raise ValueError("الاختيار غير صالح")
-
-        file = Path(songs[index])
-
-        if not file.is_file() or file.suffix.lower() != ".mp3":
-            raise FileNotFoundError()
-
-        if file.stat().st_size > MAX_FILE_SIZE:
-            await query.message.reply_text(
-                "⚠️ الملف أكبر من الحد المسموح به للبوت."
-            )
-            return
-
-        status = await query.message.reply_text(
-            "⏳ جاري تجهيز الأغنية..."
+        await callback.message.edit_text(
+            text,
+            reply_markup=keyboard
         )
-
-        with file.open("rb") as audio:
-            await query.message.reply_audio(
-                audio=audio,
-                title=file.stem[:64],
-                caption=(
-                    f"🎵 {file.stem}\n\n"
-                    f"❤️ تقديم {NAME}\n"
-                    "استمتع بسماعك!"
-                ),
-                read_timeout=120,
-                write_timeout=120,
-                connect_timeout=30,
-                pool_timeout=30,
-            )
-
-        await status.delete()
-
     except Exception:
-        await query.message.reply_text(
-            "❌ حصل خطأ أثناء إرسال الأغنية. جرب مرة تانية."
+        await callback.message.answer(
+            text,
+            reply_markup=keyboard
         )
 
 
-def main():
+# ==============================
+# ADMIN COMMAND
+# ==============================
 
-    if not TOKEN:
-        raise RuntimeError("BOT_TOKEN غير موجود")
+@dp.message(Command("admin"))
+async def admin_handler(message: Message):
 
-    app = ApplicationBuilder().token(TOKEN).build()
+    if not ADMIN_ID or message.from_user.id != ADMIN_ID:
+        await message.answer("⛔ هذا القسم خاص بصاحب البوت.")
+        return
 
-    app.add_handler(
-        CommandHandler("start", start)
+    count = get_user_count()
+
+    text = (
+        "👑 <b>لوحة تحكم صاحب البوت</b>\n\n"
+        f"👥 إجمالي المستخدمين: <b>{count}</b>\n"
+        "🟢 حالة البوت: يعمل\n"
+        "⚙️ الإصدار: SUPER BOT V2"
     )
 
-    app.add_handler(
-        CallbackQueryHandler(
-            pick,
-            pattern=r"^song:\d+$"
+    await message.answer(text)
+
+
+# ==============================
+# HELP COMMAND
+# ==============================
+
+@dp.message(Command("help"))
+async def help_handler(message: Message):
+    await message.answer(
+        "🤖 <b>مساعدة SUPER BOT</b>\n\n"
+        "/start - تشغيل البوت 🚀\n"
+        "/help - المساعدة ℹ️\n"
+        "/admin - لوحة الإدارة 👑",
+        reply_markup=back_menu()
+    )
+
+
+# ==============================
+# UNKNOWN MESSAGES
+# ==============================
+
+@dp.message()
+async def unknown_handler(message: Message):
+    await message.answer(
+        "💬 استقبلت رسالتك يا صديقي!\n\n"
+        "✨ اختار خدمة من القائمة الرئيسية للمتابعة.",
+        reply_markup=main_menu()
+    )
+
+
+# ==============================
+# RUN BOT
+# ==============================
+
+async def main():
+    if not BOT_TOKEN:
+        raise RuntimeError(
+            "BOT_TOKEN is missing. Add it as an environment variable."
         )
-    )
 
-    app.add_handler(
-        MessageHandler(
-            filters.TEXT & ~filters.COMMAND,
-            search
-        )
-    )
+    init_database()
 
-    print("Abosalah Bot is running...")
+    logging.info("SUPER BOT V2 is starting...")
 
-    app.run_polling()
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        logging.info("Bot stopped.")
