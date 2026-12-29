@@ -1,4 +1,3 @@
-import os, asyncio, tempfile, random, requests, yt_dlp
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (ApplicationBuilder, CallbackQueryHandler,
     CommandHandler, ContextTypes, MessageHandler, filters)
@@ -7,7 +6,8 @@ TOKEN = os.environ["BOT_TOKEN"]
 NAME = "Abosalah"
 CHAT_URL = "https://t.me/abosaalaah"
 LINKS = {}
-EMOJIS = ["🎧 ", "🎶 ", "🔥 ", "💎 ", "🌙 ", "✨ ", "🎵 ", "🚀 "]
+
+ICONS = ["🔥", "🎵", "⚡", "🎧", "🚀", "👑", "🌟", "🎹", "💎", "🎯"]
 
 LINES = [
     "اسمع وانسى الدنيا مع {n}",
@@ -30,7 +30,7 @@ LINES = [
 ]
 
 def deezer_search(q):
-    r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 8}, timeout=15)
+    r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 6}, timeout=15)
     return r.json().get("data", [])
 
 def deezer_track(tid):
@@ -40,7 +40,7 @@ def flat_search(prefix, q):
     opts = {"quiet": True, "extract_flat": True}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(prefix + "8:" + q, download=False)
+            info = ydl.extract_info(prefix + ":" + q, download=False)
         return [e for e in info.get("entries", []) if e and e.get("url")]
     except Exception:
         return []
@@ -55,4 +55,35 @@ def download_one(target, folder):
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(target, download=True)
         if "entries" in info:
-            info = info["entries"][0
+            info = info["entries"][0]
+        return ydl.prepare_filename(info), info
+
+def download_any(targets, folder):
+    last = None
+
+    for t in targets:
+        try:
+            return download_one(t, folder)
+        except Exception as e:
+            last = e
+    raise last
+
+def get_chat_buttons(artist_name=None):
+    name_with_icon = f"{NAME} {random.choice(ICONS)}"
+    label = random.choice(LINES).format(n=name_with_icon)
+    buttons = [[InlineKeyboardButton(label, url=CHAT_URL)]]
+    if artist_name:
+        buttons.append([InlineKeyboardButton(f"مزيد أغاني لـ {artist_name}", switch_inline_query=artist_name)])
+    return buttons
+
+async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("اكتباسم الأغنية أو الفنان وأنا أدور لك.")
+
+async def search(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+    results = await asyncio.to_thread(deezer_search, text)
+    buttons = []
+    artist_name = None
+    if results:
+        for t in results:
+            label = (t["artist"]["name"] + " - " +—
