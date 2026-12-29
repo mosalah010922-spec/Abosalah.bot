@@ -16,11 +16,12 @@ GREETINGS = [
     "منور يا نجم",
 ]
 EMOJIS = ["🎧", "🎶", "🔥", "❤️", "🌙", "✨", "🌹"]
+UNAVAILABLE = "الأغنية دي مش متاحة دلوقتي، جرب غيرها."
 
 
 def deezer_search(q):
     r = requests.get("https://api.deezer.com/search",
-                     params={"q": q, "limit": 8}, timeout=15)
+                     params={"q": q, "limit": 15}, timeout=15)
     return r.json().get("data", [])
 
 
@@ -31,14 +32,14 @@ def deezer_track(tid):
 
 def deezer_artist_top(aid):
     r = requests.get("https://api.deezer.com/artist/" + str(aid) + "/top",
-                     params={"limit": 8}, timeout=15)
+                     params={"limit": 15}, timeout=15)
     return r.json().get("data", [])
 
 
 def yt_search(q):
     opts = {"quiet": True, "extract_flat": True}
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info("ytsearch8:" + q, download=False)
+        info = ydl.extract_info("ytsearch10:" + q, download=False)
     return [e for e in info.get("entries", []) if e and e.get("id")]
 
 
@@ -54,6 +55,17 @@ def download(target, folder):
         if "entries" in info:
             info = info["entries"][0]
         return ydl.prepare_filename(info), info
+
+
+def download_first(artist, title, folder):
+    found = yt_search(artist + " " + title)
+    for e in found[:5]:
+        try:
+            url = "https://www.youtube.com/watch?v=" + e["id"]
+            return download(url, folder)
+        except Exception:
+            continue
+    return None, None
 
 
 def chat_button():
@@ -106,7 +118,10 @@ async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 artist_id = track["artist"]["id"]
                 duration = track.get("duration")
                 path, info = await asyncio.to_thread(
-                    download, "ytsearch1:" + artist + " " + title, folder)
+                    download_first, artist, title, folder)
+                if not path:
+                    await msg.edit_text(UNAVAILABLE)
+                    return
                 cover = requests.get(track["album"]["cover_medium"], timeout=15).content
             else:
                 url = "https://www.youtube.com/watch?v=" + ident
@@ -127,14 +142,16 @@ async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     "🎤 لمزيد من أغاني " + artist,
                     callback_data="a:" + str(artist_id))])
             rows.append(chat_button())
+            caption = f"{random.choice(EMOJIS)} {random.choice(GREETINGS)} | @abosaalaah"
             with open(path, "rb") as f:
                 await q.message.reply_audio(
                     f, title=title, performer=artist,
                     duration=duration, thumbnail=cover,
+                    caption=caption,
                     reply_markup=InlineKeyboardMarkup(rows))
         await msg.delete()
-    except Exception as e:
-        await msg.edit_text("حصلت مشكلة: " + str(e))
+    except Exception:
+        await msg.edit_text(UNAVAILABLE)
 
 
 async def more(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
