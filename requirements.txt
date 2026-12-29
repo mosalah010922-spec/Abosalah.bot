@@ -5,3 +5,4 @@ mutagen
 arabic-reshaper
 python-bidi
 imageio-ffmpeg
+aiohttp
