@@ -1,3 +1,4 @@
+import os, asyncio, tempfile, random, requests, yt_dlp
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (ApplicationBuilder, CallbackQueryHandler,
     CommandHandler, ContextTypes, MessageHandler, filters)
@@ -6,8 +7,6 @@ TOKEN = os.environ["BOT_TOKEN"]
 NAME = "Abosalah"
 CHAT_URL = "https://t.me/abosaalaah"
 LINKS = {}
-
-ICONS = ["🔥", "🎵", "⚡", "🎧", "🚀", "👑", "🌟", "🎹", "💎", "🎯"]
 
 LINES = [
     "اسمع وانسى الدنيا مع {n}",
@@ -30,7 +29,7 @@ LINES = [
 ]
 
 def deezer_search(q):
-    r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 6}, timeout=15)
+    r = requests.get("https://api.deezer.com/search", params={"q": q, "limit": 8}, timeout=15)
     return r.json().get("data", [])
 
 def deezer_track(tid):
@@ -40,7 +39,7 @@ def flat_search(prefix, q):
     opts = {"quiet": True, "extract_flat": True}
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(prefix + ":" + q, download=False)
+            info = ydl.extract_info(prefix + "8:" + q, download=False)
         return [e for e in info.get("entries", []) if e and e.get("url")]
     except Exception:
         return []
@@ -60,7 +59,6 @@ def download_one(target, folder):
 
 def download_any(targets, folder):
     last = None
-
     for t in targets:
         try:
             return download_one(t, folder)
@@ -68,22 +66,80 @@ def download_any(targets, folder):
             last = e
     raise last
 
-def get_chat_buttons(artist_name=None):
-    name_with_icon = f"{NAME} {random.choice(ICONS)}"
-    label = random.choice(LINES).format(n=name_with_icon)
-    buttons = [[InlineKeyboardButton(label, url=CHAT_URL)]]
-    if artist_name:
-        buttons.append([InlineKeyboardButton(f"مزيد أغاني لـ {artist_name}", switch_inline_query=artist_name)])
-    return buttons
+def chat_button():
+    label = random.choice(LINES).format(n=NAME)
+    return [InlineKeyboardButton(label, url=CHAT_URL)]
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("اكتباسم الأغنية أو الفنان وأنا أدور لك.")
+    await update.message.reply_text("اكتب اسم الأغنية أو الفنان وأنا أدور لك.")
 
 async def search(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
     results = await asyncio.to_thread(deezer_search, text)
     buttons = []
-    artist_name = None
     if results:
         for t in results:
-            label = (t["artist"]["name"] + " - " +—
+            label = (t["artist"]["name"] + " - " + t["title"])[:60]
+            buttons.append([InlineKeyboardButton(label, callback_data="t:" + str(t["id"]))])
+    else:
+        found = await asyncio.to_thread(flat_search, "scsearch", text)
+        if not found:
+            found = await asyncio.to_thread(flat_search, "ytsearch", text)
+        if len(LINKS) > 500:
+            LINKS.clear()
+        for e in found:
+            key = str(random.randint(10**7, 10**8))
+            LINKS[key] = e["url"]
+            label = (e.get("title") or "بدون اسم")[:60]
+            buttons.append([InlineKeyboardButton(label, callback_data="u:" + key)])
+    if not buttons:
+        await update.message.reply_text("ملقيتش حاجة، جرب اسم تاني.")
+        return
+    buttons.append(chat_button())
+    await update.message.reply_text("🎵", reply_markup=InlineKeyboardMarkup(buttons))
+
+async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    kind, ident = q.data.split(":", 1)
+    msg = await q.message.reply_text("جاري التحميل...")
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            cover = None
+            if kind == "t":
+                track = await asyncio.to_thread(deezer_track, ident)
+                title = track["title"]
+                artist = track["artist"]["name"]
+                duration = track.get("duration")
+                name = artist + " " + title
+                path, info = await asyncio.to_thread(
+                    download_any, ["ytsearch1:" + name, "scsearch1:" + name], folder)
+                cover = requests.get(track["album"]["cover_medium"], timeout=15).content
+            else:
+                url = LINKS.get(ident)
+                if not url:
+                    await msg.edit_text("القايمة قديمة، دور على الأغنية تاني.")
+                    return
+                path, info = await asyncio.to_thread(download_any, [url], folder)
+                title = info.get("title", "أغنية")
+                artist = info.get("uploader", "")
+                duration = info.get("duration")
+                thumb = info.get("thumbnail")
+                if thumb:
+                    try:
+                        cover = requests.get(thumb, timeout=15).content
+                    except Exception:
+                        cover = None
+            with open(path, "rb") as f:
+                await q.message.reply_audio(
+                    f, title=title, performer=artist,
+                    duration=duration, thumbnail=cover)
+        await msg.delete()
+    except Exception as e:
+        await msg.edit_text("حصلت مشكلة: " + str(e)[:200])
+
+app = ApplicationBuilder().token(TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CallbackQueryHandler(pick, pattern="^(t|u):"))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search))
+app.run_polling()
