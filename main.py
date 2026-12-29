@@ -5,16 +5,17 @@ from telegram.ext import (ApplicationBuilder, CallbackQueryHandler,
 
 TOKEN = os.environ["BOT_TOKEN"]
 NAME = "Abosalah"
+CHAT_URL = "https://t.me/abosaalaah"
 
 LINES = [
+    "🌙 اسمع وانسى الدنيا مع {n}",
     "🎧 اختار وسيب الباقي على {n}",
     "🎶 من عند {n}، والموسيقى بتوصل",
     "✨ بوت {n} بيقولك: اسمع بقلبك",
     "🔥 اختار الأحلى، وبصمة {n} موجودة",
     "🎵 {n} جهزلك الأغنية، دوس بس",
     "💿 كل أغنية بتتحمل بحب من {n}",
-    "🎤 الأغنية بتاعتك على بعد ضغطة، تحيات {n}",
-    "🌙 اسمع وانسى الدنيا، مع {n}",
+    "🎤 الأغنية على بعد ضغطة، تحيات {n}",
     "🚀 أسرع تحميل بإشراف {n}",
     "💎 اختيارك حلو، و{n} موافق",
     "🎸 نغمة تحلي يومك من {n}",
@@ -25,12 +26,12 @@ LINES = [
     "🌟 أغاني من القلب، من {n}",
     "🎼 اختار اللي يريّح دماغك، مع {n}",
     "🕺 افرح، وخلي {n} يظبط لك الموسيقى",
-    "🎧 سماعتك جاهزة؟ {n} جهز الأغنية",
     "🔊 علّي الصوت، {n} وصّلها لك",
     "🌈 كل يوم أغنية جديدة مع {n}",
     "💫 {n} مش بيخلي مزاجك يقع",
     "🎶 اختار واستمتع، تقديم {n}",
     "🏆 أحلى اختيار من أحلى بوت، {n}",
+    "💬 عايز تدردش؟ كلم {n}",
 ]
 
 def deezer_search(q):
@@ -63,9 +64,10 @@ async def search(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     buttons = [[InlineKeyboardButton(
         f'{t["artist"]["name"]} - {t["title"]}'[:60],
         callback_data=f't:{t["id"]}')] for t in results]
+    buttons.append([InlineKeyboardButton(
+        random.choice(LINES).format(n=NAME), url=CHAT_URL)])
     await update.message.reply_text(
-        "اختار الأغنية:\n\n" + random.choice(LINES).format(n=NAME),
-        reply_markup=InlineKeyboardMarkup(buttons))
+        "🎵", reply_markup=InlineKeyboardMarkup(buttons))
 
 async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
@@ -90,5 +92,4 @@ async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 app = ApplicationBuilder().token(TOKEN).build()
 app.add_handler(CommandHandler("start", start))
 app.add_handler(CallbackQueryHandler(pick, pattern="^t:"))
-app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search))
-app.run_polling()
+app.add_handler(MessageHandler(filters.TEXT & ~
