@@ -1,247 +1,159 @@
+import os, asyncio, tempfile, random, requests, yt_dlp
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (ApplicationBuilder, CallbackQueryHandler,
+                          CommandHandler, ContextTypes, MessageHandler, filters)
 
-import os
-import json
-import random
-import unicodedata
-from pathlib import Path
+TOKEN = os.environ["BOT_TOKEN"]
+CHAT_URL = "https://t.me/abosaalaah"
 
-from dotenv import load_dotenv
-from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
-from aiogram.types import (
-    Message,
-    CallbackQuery,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
-    FSInputFile
-)
-
-load_dotenv()
-
-TOKEN = os.getenv("BOT_TOKEN")
-OWNER = "@Abosaalaah"
-
-bot = Bot(token=TOKEN)
-dp = Dispatcher()
-
-# رسائل صاحب البوت المتغيرة
-OWNER_MESSAGES = [
-    "منور يا نجم ❤️",
-    "اختيارك من ذوقي 🎧",
-    "اسمع وانبسط يا غالي ✨",
-    "المزيكا أحلى معاك 🎶",
-    "تحياتي ليك من صاحب البوت 💙"
+GREETINGS = [
+    "مساءك فل",
+    "مساء الورد",
+    "مسا مسا يا غالي",
+    "ليلتك عسل",
+    "مساء المزيكا",
+    "أحلى مسا عليك",
+    "منور يا نجم",
 ]
-
-OWNER_EMOJIS = ["❤️", "🎧", "🎶", "✨", "💙", "🔥"]
-
-CATALOG_FILE = "catalog.json"
+EMOJIS = ["🎧", "🎶", "🔥", "❤️", "🌙", "✨", "🌹"]
 
 
-def load_catalog():
+def deezer_search(q):
+    r = requests.get("https://api.deezer.com/search",
+                     params={"q": q, "limit": 8}, timeout=15)
+    return r.json().get("data", [])
+
+
+def deezer_track(tid):
+    return requests.get("https://api.deezer.com/track/" + str(tid),
+                        timeout=15).json()
+
+
+def deezer_artist_top(aid):
+    r = requests.get("https://api.deezer.com/artist/" + str(aid) + "/top",
+                     params={"limit": 8}, timeout=15)
+    return r.json().get("data", [])
+
+
+def yt_search(q):
+    opts = {"quiet": True, "extract_flat": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info("ytsearch8:" + q, download=False)
+    return [e for e in info.get("entries", []) if e and e.get("id")]
+
+
+def download(target, folder):
+    opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio",
+        "outtmpl": os.path.join(folder, "%(id)s.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(target, download=True)
+        if "entries" in info:
+            info = info["entries"][0]
+        return ydl.prepare_filename(info), info
+
+
+def chat_button():
+    label = f"{random.choice(EMOJIS)} {random.choice(GREETINGS)} | @abosaalaah"
+    return [InlineKeyboardButton(label, url=CHAT_URL)]
+
+
+def tracks_buttons(results):
+    buttons = []
+    for t in results:
+        label = (t["artist"]["name"] + " - " + t["title"])[:60]
+        buttons.append([InlineKeyboardButton(label, callback_data="t:" + str(t["id"]))])
+    return buttons
+
+
+async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("اكتب اسم الأغنية أو الفنان وأنا أدور لك.")
+
+
+async def search(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+    results = await asyncio.to_thread(deezer_search, text)
+    buttons = []
+    if results:
+        buttons = tracks_buttons(results)
+    else:
+        found = await asyncio.to_thread(yt_search, text)
+        for e in found:
+            label = (e.get("title") or "بدون اسم")[:60]
+            buttons.append([InlineKeyboardButton(label, callback_data="y:" + e["id"])])
+    if not buttons:
+        await update.message.reply_text("ملقيتش حاجة، جرب اسم تاني.")
+        return
+    buttons.append(chat_button())
+    await update.message.reply_text("🎵", reply_markup=InlineKeyboardMarkup(buttons))
+
+
+async def pick(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    kind, ident = q.data.split(":", 1)
+    msg = await q.message.reply_text("جاري التحميل...")
     try:
-        with open(CATALOG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+        with tempfile.TemporaryDirectory() as folder:
+            artist_id = None
+            if kind == "t":
+                track = await asyncio.to_thread(deezer_track, ident)
+                title = track["title"]
+                artist = track["artist"]["name"]
+                artist_id = track["artist"]["id"]
+                duration = track.get("duration")
+                path, info = await asyncio.to_thread(
+                    download, "ytsearch1:" + artist + " " + title, folder)
+                cover = requests.get(track["album"]["cover_medium"], timeout=15).content
+            else:
+                url = "https://www.youtube.com/watch?v=" + ident
+                path, info = await asyncio.to_thread(download, url, folder)
+                title = info.get("title", "أغنية")
+                artist = info.get("uploader", "")
+                duration = info.get("duration")
+                cover = None
+                thumb = info.get("thumbnail")
+                if thumb:
+                    try:
+                        cover = requests.get(thumb, timeout=15).content
+                    except Exception:
+                        cover = None
+            rows = []
+            if artist_id:
+                rows.append([InlineKeyboardButton(
+                    "🎤 لمزيد من أغاني " + artist,
+                    callback_data="a:" + str(artist_id))])
+            rows.append(chat_button())
+            with open(path, "rb") as f:
+                await q.message.reply_audio(
+                    f, title=title, performer=artist,
+                    duration=duration, thumbnail=cover,
+                    reply_markup=InlineKeyboardMarkup(rows))
+        await msg.delete()
+    except Exception as e:
+        await msg.edit_text("حصلت مشكلة: " + str(e))
 
 
-def normalize(text):
-    text = unicodedata.normalize("NFKD", text.lower())
-    return "".join(
-        c for c in text
-        if not unicodedata.combining(c)
-    ).strip()
-
-
-def available_tracks():
-    tracks = load_catalog()
-    return [
-        t for t in tracks
-        if t.get("rights_verified") is True
-        and Path(t["file"]).is_file()
-    ]
-
-
-def owner_button():
-    caption = random.choice(OWNER_MESSAGES)
-    emoji = random.choice(OWNER_EMOJIS)
-
-    return InlineKeyboardButton(
-        text=f"{caption} {emoji} | {OWNER}",
-        callback_data="owner_message"
-    )
-
-
-def footer_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[owner_button()]]
-    )
-
-
-def results_keyboard(tracks):
-    keyboard = []
-
-    for track in tracks[:10]:
-        keyboard.append([
-            InlineKeyboardButton(
-                text=f"🎵 {track['title']} - {track['artist']}",
-                callback_data=f"song:{track['id']}"
-            )
-        ])
-
-    if tracks:
-        keyboard.append([
-            InlineKeyboardButton(
-                text="🎤 لمزيد من أغاني المطرب",
-                callback_data=f"artist:{tracks[0]['artist_id']}"
-            )
-        ])
-
-    keyboard.append([owner_button()])
-
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def search_tracks(query):
-    q = normalize(query)
-
-    matches = []
-
-    for track in available_tracks():
-        title = normalize(track["title"])
-        artist = normalize(track["artist"])
-
-        if q in title or q in artist:
-            matches.append(track)
-
-    return matches[:10]
-
-
-@dp.message(CommandStart())
-async def start(message: Message):
-    text = (
-        "🎧 أهلاً بيك في بوت الأغاني!\n\n"
-        "🔎 ابحث عن أغنيتك أو مطربك المفضل.\n"
-        "🎵 اختار الأغنية من الأزرار.\n"
-        "❤️ واستمتع بالموسيقى!"
-    )
-
-    await message.answer(
-        text,
-        reply_markup=footer_keyboard()
-    )
-
-
-@dp.message(F.text)
-async def search(message: Message):
-    query = message.text.strip()
-
-    if not query or query.startswith("/"):
+async def more(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    aid = q.data.split(":", 1)[1]
+    results = await asyncio.to_thread(deezer_artist_top, aid)
+    if not results:
+        await q.message.reply_text("ملقيتش أغاني تانية للمطرب ده.")
         return
-
-    tracks = search_tracks(query)
-
-    if not tracks:
-        await message.answer(
-            "😔 ملقتش أغاني مطابقة للبحث.\n"
-            "جرب اسم مطرب أو أغنية تانية.",
-            reply_markup=footer_keyboard()
-        )
-        return
-
-    await message.answer(
-        f"🔍 نتائج البحث عن: {query}\n\n"
-        "اختار الأغنية اللي عايزها:",
-        reply_markup=results_keyboard(tracks)
-    )
+    buttons = tracks_buttons(results)
+    buttons.append(chat_button())
+    await q.message.reply_text("🎤 المزيد من أغاني المطرب",
+                               reply_markup=InlineKeyboardMarkup(buttons))
 
 
-@dp.callback_query(F.data.startswith("song:"))
-async def send_song(callback: CallbackQuery):
-    track_id = callback.data.split(":", 1)[1]
-
-    track = next(
-        (
-            t for t in available_tracks()
-            if t["id"] == track_id
-        ),
-        None
-    )
-
-    if not track:
-        await callback.answer(
-            "الأغنية غير متاحة حالياً.",
-            show_alert=True
-        )
-        return
-
-    caption = (
-        f"🎵 {track['title']}\n"
-        f"🎤 المطرب: {track['artist']}\n"
-        f"📜 الترخيص: {track['license']}"
-    )
-
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🎤 لمزيد من أغاني المطرب",
-                    callback_data=f"artist:{track['artist_id']}"
-                )
-            ],
-            [owner_button()]
-        ]
-    )
-
-    await callback.answer("جاري إرسال الأغنية 🎶")
-
-    await callback.message.answer_audio(
-        audio=FSInputFile(track["file"]),
-        caption=caption,
-        reply_markup=keyboard
-    )
-
-
-@dp.callback_query(F.data.startswith("artist:"))
-async def more_artist(callback: CallbackQuery):
-    artist_id = callback.data.split(":", 1)[1]
-
-    tracks = [
-        t for t in available_tracks()
-        if t["artist_id"] == artist_id
-    ][:10]
-
-    if not tracks:
-        await callback.answer(
-            "لا توجد أغاني متاحة لهذا المطرب.",
-            show_alert=True
-        )
-        return
-
-    await callback.answer()
-
-    await callback.message.answer(
-        f"🎤 المزيد من أغاني {tracks[0]['artist']}:",
-        reply_markup=results_keyboard(tracks)
-    )
-
-
-@dp.callback_query(F.data == "owner_message")
-async def owner_message(callback: CallbackQuery):
-    await callback.answer(
-        "تحية خاصة ليك من صاحب البوت @Abosaalaah ❤️",
-        show_alert=True
-    )
-
-
-async def main():
-    if not TOKEN:
-        raise RuntimeError("BOT_TOKEN غير موجود في ملف البيئة")
-
-    await dp.start_polling(bot)
-
-
-if __name__ == "__main__":
-    import asyncio
-    asyncio.run(main())
+app = ApplicationBuilder().token(TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CallbackQueryHandler(pick, pattern="^(t|y):"))
+app.add_handler(CallbackQueryHandler(more, pattern="^a:"))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search))
+app.run_polling()
