@@ -25,9 +25,9 @@ from aiogram.types import (
     Message,
 )
 
-「==================================」
-「الإعدادات」
-「==================================」
+# ==================================
+# الإعدادات
+# ==================================
 TOKEN = os.getenv("BOT_TOKEN", "PUT_YOUR_BOT_TOKEN_HERE")
 OWNER_USERNAME = "@abosaalaah"
 JAMENDO_CLIENT_ID = os.getenv("JAMENDO_CLIENT_ID", "").strip()
@@ -39,7 +39,7 @@ DATA_DIR.mkdir(exist_ok=True)
 TMP_DIR.mkdir(exist_ok=True)
 DB_PATH = DATA_DIR / "bot.db"
 
-MAX_UPLOAD = 48 * 1024 * 1024   # حد تليجرام للرفع عبر البوت ~50 ميجا
+MAX_UPLOAD = 48 * 1024 * 1024  # حد تليجرام للرفع عبر البوت ~50 ميجا
 SEARCH_TIMEOUT = 18
 MAX_RESULTS = 24
 PAGE_SIZE = 6
@@ -69,9 +69,9 @@ SOURCE_SHORT = {
     "jamendo": "🌍",
 }
 
-「==================================」
-「كابشنات متغيّرة كتير  تعبّر عن الاستمتاع بالغنية」
-「==================================」
+# ==================================
+# كابشنات متغيّرة كتير تعبّر عن الاستمتاع بالأغنية
+# ==================================
 CAPTIONS = [
     # --- الكابشنات المطلوبة ---
     "🎶 الموسيقى بتحلي اليوم 💜",
@@ -132,7 +132,7 @@ CAPTIONS = [
     "🎶 لحن بيحضن القلب 🎧🤍",
 ]
 
-「إيموجي تنويع لكل نتيجة」
+# إيموجي تنويع لكل نتيجة
 SPARK = ["🎵", "🎶", "🎧", "🎼", "💜", "✨", "🔥", "💫", "🌟", "🎹", "🥁", "🎷", "🎸", "🪘"]
 
 RANDOM_KEYWORDS = [
@@ -142,18 +142,18 @@ RANDOM_KEYWORDS = [
     "rain", "love", "dance", "cinematic", "piano solo", "acoustic",
 ]
 
-「==================================」
-「الحالة العامة」
-「==================================」
+# ==================================
+# الحالة العامة
+# ==================================
 SESSION: Optional[aiohttp.ClientSession] = None
 CACHE: "OrderedDict[str, Track]" = OrderedDict()          # sid -> Track
 SEARCHES: "OrderedDict[str, dict]" = OrderedDict()        # sid -> {q, sids, ts}
 LAST_SEARCH: dict = {}
 BUSY: set = set()
 
-「==================================」
-「قاعدة البيانات (مفضلة + سجل بحث)」
-「==================================」
+# ==================================
+# قاعدة البيانات (مفضلة + سجل بحث)
+# ==================================
 def _db():
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -241,9 +241,9 @@ def list_hist(user_id: int, limit: int = 6) -> List[str]:
         ).fetchall()
     return [r[0] for r in rows]
 
-「==================================」
-「نماذج البيانات + الكاش」
-「==================================」
+# ==================================
+# نماذج البيانات + الكاش
+# ==================================
 @dataclass
 class Track:
     source: str
@@ -275,9 +275,9 @@ def cache_search(q: str, tracks: List[Track]) -> str:
         SEARCHES.popitem(last=False)
     return sid
 
-「==================================」
-「طبقة الشبكة」
-「==================================」
+# ==================================
+# طبقة الشبكة
+# ==================================
 async def _get_json(url: str, params=None, timeout: float = SEARCH_TIMEOUT):
     if SESSION is None:
         return None
@@ -309,7 +309,7 @@ def _clean(text, limit: int = 120) -> str:
     s = " ".join(str(text or "").split())
     return s[:limit]
 
-「---------------- Internet Archive ----------------」
+# ---------------- Internet Archive ----------------
 async def search_archive(q: str, limit: int = 10) -> List[Track]:
     phrase = _solr_phrase(q)
     query = (
@@ -350,7 +350,7 @@ async def search_archive(q: str, limit: int = 10) -> List[Track]:
         )
     return out
 
-「---------------- Free Music Archive ----------------」
+# ---------------- Free Music Archive ----------------
 async def search_fma(q: str, limit: int = 10) -> List[Track]:
     phrase = _solr_phrase(q)
     query = (
@@ -390,7 +390,7 @@ async def search_fma(q: str, limit: int = 10) -> List[Track]:
         )
     return out
 
-「---------------- ccMixter ----------------」
+# ---------------- ccMixter ----------------
 async def search_ccmixter(q: str, limit: int = 10) -> List[Track]:
     data = await _get_json(
         "http://ccmixter.org/api/query",
@@ -424,7 +424,7 @@ async def search_ccmixter(q: str, limit: int = 10) -> List[Track]:
         )
     return out
 
-「---------------- Jamendo (اختياري) ----------------」
+# ---------------- Jamendo (اختياري) ----------------
 async def search_jamendo(q: str, limit: int = 10) -> List[Track]:
     if not JAMENDO_CLIENT_ID:
         return []
@@ -459,9 +459,9 @@ async def search_jamendo(q: str, limit: int = 10) -> List[Track]:
         )
     return out
 
-「==================================」
-「تجميع البحث」
-「==================================」
+# ==================================
+# تجميع البحث
+# ==================================
 async def perform_search(q: str) -> List[Track]:
     results = await asyncio.gather(
         search_archive(q, 10),
@@ -475,7 +475,7 @@ async def perform_search(q: str) -> List[Track]:
     merged: List[Track] = []
     seen = set()
     idx = 0
-    max_len = max((len(l) for l in lists), default=0)
+    max_len = max((len(lst) for lst in lists), default=0)
     while len(merged) < MAX_RESULTS and idx < max_len:
         for lst in lists:
             if idx < len(lst):
@@ -489,9 +489,9 @@ async def perform_search(q: str) -> List[Track]:
         idx += 1
     return merged
 
-「==================================」
-「تحميل الملف」
-「==================================」
+# ==================================
+# تحميل الملف
+# ==================================
 async def resolve_track(t: Track) -> bool:
     """يجيب لينك الـ mp3 الحقيقي لو لسه مش موجود."""
     if t.url:
@@ -556,9 +556,9 @@ async def download_track(t: Track, dest: Path) -> bool:
     except Exception:
         return False
 
-「==================================」
-「واجهة الرسائل」
-「==================================」
+# ==================================
+# واجهة الرسائل
+# ==================================
 def duration_seconds(d: str) -> int:
     try:
         parts = [int(x) for x in str(d).split(":")]
@@ -659,9 +659,9 @@ def start_keyboard() -> InlineKeyboardMarkup:
         ]
     )
 
-「==================================」
-「إرسال الأغنية」
-「==================================」
+# ==================================
+# إرسال الأغنية
+# ==================================
 async def deliver_track(chat, t: Track, user_id: int):
     """يحمّل الأغنية ويبعتها mp3."""
     if user_id in BUSY:
@@ -714,9 +714,9 @@ async def deliver_track(chat, t: Track, user_id: int):
         dest.unlink(missing_ok=True)
         BUSY.discard(user_id)
 
-「==================================」
-「البوت」
-「==================================」
+# ==================================
+# البوت
+# ==================================
 dp = Dispatcher()
 
 @dp.message(CommandStart())
@@ -819,7 +819,7 @@ async def search(message: Message):
     text, kb = render_page(sid, 0)
     await message.answer(text, reply_markup=kb)
 
-「---------------- استعلامات (Callbacks) ----------------」
+# ---------------- استعلامات (Callbacks) ----------------
 @dp.callback_query(F.data == "noop")
 async def noop_cb(cb: CallbackQuery):
     await cb.answer()
@@ -925,7 +925,7 @@ async def help_cb(cb: CallbackQuery):
     await cb.answer()
     await help_cmd(cb.message)
 
-「---------------- مساعدات ----------------」
+# ---------------- مساعدات ----------------
 async def random_track(message: Message, user_id: int):
     q = random.choice(RANDOM_KEYWORDS)
     tracks = await perform_search(q)
@@ -976,9 +976,9 @@ async def show_history(message: Message, user_id: int):
         reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
     )
 
-「==================================」
-「التشغيل」
-「==================================」
+# ==================================
+# التشغيل
+# ==================================
 async def main():
     global SESSION
     db_init()
@@ -998,9 +998,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-ده الكود كامل. حاجتين بس وقت التشغيل:
-① pip install aiogram aiohttp (أو pip install -r requirements.txt)
-② حط التوكن: export BOT_TOKEN="توكنك" وبعدين python bot.py
-
-متنساش تحدث بيانات البوت عند @BotFather لو حابب. وإذا الكود اتقطع عندك في النسخ قولي "الجزء اللي فات" وأبعتهولك على أجزاء 💜🎧
