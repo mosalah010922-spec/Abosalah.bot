@@ -1,8 +1,7 @@
+
 aiogram>=3.13,<4
-Pillow
-gTTS
-mutagen
-arabic-reshaper
-python-bidi
-imageio-ffmpeg
-aiohttp
+Pillow>=10.0
+gTTS>=2.5
+mutagen>=1.47
+imageio-ffmpeg>=0.5
+requests>=2.31
