@@ -134,3 +134,191 @@ def get_font(size):
 
 def add_caption(image_path, text, output_path):
     image = Image.open(image_path).convert("RGBA").resize((WIDTH, HEIGHT))
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font = get_font(40)
+
+    lines, current = [], ""
+    for word in text.split():
+        test = (current + " " + word).strip()
+        if len(test) > 24 and current:
+            lines.append(current)
+            current = word
+        else:
+            current = test
+    if current:
+        lines.append(current)
+    lines = lines[:4]
+
+    lh = 58
+    box_h = len(lines) * lh + 40
+    top = HEIGHT - box_h - 90
+    draw.rounded_rectangle((25, top, WIDTH - 25, HEIGHT - 70), radius=25, fill=(0, 0, 0, 180))
+    y = top + 20
+    for line in lines:
+        shaped = get_display(reshape(line))
+        draw.text((WIDTH // 2, y), shaped, font=font, fill=(255, 255, 255, 255),
+                  anchor="mt", stroke_width=2, stroke_fill=(0, 0, 0, 255))
+        y += lh
+
+    Image.alpha_composite(image, overlay).convert("RGB").save(output_path, quality=95)
+    return output_path
+
+
+# ========== VOICE + CLIP ==========
+def make_voice(text, output_path):
+    gTTS(text=text, lang="ar", slow=False).save(output_path)
+    return MP3(output_path).info.length
+
+
+def make_clip(image_path, voice_path, duration, output_path, zoom_in=True):
+    frames = max(1, int(duration * FPS))
+    z = "min(zoom+0.0012,1.15)" if zoom_in else "if(eq(on,1),1.15,max(zoom-0.0012,1.0))"
+    vf = (
+        f"scale={WIDTH}:{HEIGHT},"
+        f"zoompan=z='{z}':d={frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
+        "format=yuv420p"
+    )
+    cmd = [
+        FFMPEG, "-y",
+        "-i", image_path,
+        "-i", voice_path,
+        "-vf", vf,
+        "-af", "apad",
+        "-t", f"{duration:.2f}",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "25",
+        "-pix_fmt", "yuv420p", "-r", str(FPS),
+        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
+        output_path,
+    ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return output_path
+
+
+# ========== CREATE MOVIE ==========
+STYLE = (
+    "Highly realistic cinematic movie frame, vertical 9:16, natural lighting, "
+    "detailed faces, professional film photography, no text, no letters, no watermark. "
+)
+
+
+def create_movie(story, progress=None):
+    workdir = tempfile.mkdtemp(prefix="studio_")
+    try:
+        plan = analyze_story(story)
+        looks = {c.get("name", ""): c.get("look", "") for c in plan.get("characters", [])}
+        scenes = plan["scenes"]
+        total_scenes = len(scenes)
+
+        items = []
+        for i, sc in enumerate(scenes):
+            if progress:
+                progress(f"المشهد {i + 1} من {total_scenes}")
+
+            names = sc.get("characters") or []
+            who = " ".join(f"Character {n}: {looks[n]}." for n in names if n in looks)
+            visual = sc.get("visual") or sc.get("narration") or ""
+            prompt = STYLE + who + " Scene: " + visual
+
+            img = os.path.join(workdir, f"img_{i}.png")
+            cap = os.path.join(workdir, f"cap_{i}.jpg")
+            voice = os.path.join(workdir, f"voice_{i}.mp3")
+
+            generate_image(prompt, img)
+            add_caption(img, sc.get("caption") or sc.get("narration") or "", cap)
+            narration = sc.get("narration") or sc.get("caption") or ""
+            vlen = make_voice(narration, voice)
+            items.append({"cap": cap, "voice": voice, "dur": max(3.0, vlen + 0.6)})
+
+        total = sum(x["dur"] for x in items)
+        if total < MIN_SECONDS:
+            factor = MIN_SECONDS / total
+            for x in items:
+                x["dur"] *= factor
+
+        clips = []
+        for i, x in enumerate(items):
+            if progress:
+                progress(f"تجميع المشهد {i + 1} من {total_scenes}")
+            clip = os.path.join(workdir, f"clip_{i}.mp4")
+            make_clip(x["cap"], x["voice"], x["dur"], clip, zoom_in=(i % 2 == 0))
+            clips.append(clip)
+
+        listfile = os.path.join(workdir, "clips.txt")
+        with open(listfile, "w", encoding="utf-8") as f:
+            for c in clips:
+                f.write("file '" + c.replace("'", "'\\''") + "'\n")
+
+        final = os.path.join(workdir, "Reel.mp4")
+        subprocess.run(
+            [FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", listfile,
+             "-c", "copy", "-movflags", "+faststart", final],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        return final, workdir
+    except Exception:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+
+
+# ========== TELEGRAM ==========
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+
+
+@dp.message(CommandStart())
+async def start(message: Message):
+    await message.answer(
+        "🎬 أهلاً بك في Abosalah Studio!\n\n"
+        "ابعت قصتك وأنا أحوّلها لفيديو ريلز."
+    )
+
+
+@dp.message()
+async def receive_story(message: Message):
+    if not message.text:
+        return
+    story = message.text.strip()
+    if story.startswith("/"):
+        return
+    if len(story) > MAX_STORY:
+        await message.answer(f"القصة طويلة جدًا. الحد الأقصى {MAX_STORY} حرف.")
+        return
+    if len(story) < 100:
+        await message.answer("ابعت قصة أطول شوية عشان نقدر نعمل منها فيلم.")
+        return
+
+    status = await message.answer("🎬 بدأت تجهيز الفيلم، ده ممكن ياخد وقت...")
+    loop = asyncio.get_running_loop()
+
+    def progress(text):
+        asyncio.run_coroutine_threadsafe(status.edit_text("🎬 " + text), loop)
+
+    workdir = None
+    try:
+        video_path, workdir = await asyncio.to_thread(create_movie, story, progress)
+        await status.edit_text("✅ الفيديو جاهز! جاري الإرسال...")
+        await message.answer_video(
+            video=FSInputFile(video_path),
+            caption="🎬 Abosalah Studio",
+            supports_streaming=True,
+        )
+        await status.delete()
+    except Exception as error:
+        print("VIDEO ERROR:", repr(error))
+        await status.edit_text(
+            "⚠️ حصل خطأ أثناء إنتاج الفيلم.\n\n"
+            f"التفاصيل: {str(error)[:2000]}"
+        )
+    finally:
+        if workdir:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+async def main():
+    print("Abosalah Studio Started!")
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
