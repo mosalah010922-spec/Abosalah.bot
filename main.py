@@ -290,8 +290,7 @@ async def receive_story(message: Message):
 
     status = await message.answer("🎬 بدأت تجهيز الفيلم، ده ممكن ياخد وقت...")
     loop = asyncio.get_running_loop()
-
-        async def edit(text):
+    async def edit(text):
         await status.edit_text("🎬 " + text)
 
     def progress(text):
