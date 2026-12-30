@@ -1,7 +1,9 @@
 document.addEventListener('DOMContentLoaded', () => {
-    const list = document.querySelector('ul');
-    
-    if (list) {
-        // هنا ممكن نضيف بيانات الشركات أو التفاعل المطلوب مستقبلاً
-    }
+    // إنشاء عنصر القايمة غير المرتب
+    const list = document.createElement('ul');
+
+    // إضافة القايمة إلى جسم الصفحة
+    document.body.appendChild(list);
+
+    // هنا نقدر نملأ القايمة بالبيانات مستقبلاً
 });
