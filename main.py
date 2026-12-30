@@ -291,8 +291,11 @@ async def receive_story(message: Message):
     status = await message.answer("🎬 بدأت تجهيز الفيلم، ده ممكن ياخد وقت...")
     loop = asyncio.get_running_loop()
 
+        async def edit(text):
+        await status.edit_text("🎬 " + text)
+
     def progress(text):
-        asyncio.run_coroutine_threadsafe(status.edit_text("🎬 " + text), loop)
+        asyncio.run_coroutine_threadsafe(edit(text), loop)
 
     workdir = None
     try:
