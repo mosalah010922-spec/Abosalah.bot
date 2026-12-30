@@ -3,11 +3,43 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>مشروع TAW</title>
+    <title>Abosalah System</title>
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+    <header>
+        <button id="header-btn" onclick="showView('dashboard')">ABO SALAH</button>
+    </header>
+
+    <nav>
+        <button onclick="showView('dev-tool')">Developer Tool</button>
+        <button onclick="showView('private-inv')">Private Inventory</button>
+        <button onclick="showView('public-comp')">Public Companies</button>
+    </nav>
+
+    <main>
+        <section id="dashboard" class="view">
+            <h2>Welcome to ABO SALAH System</h2>
+            <p>Select a section to begin.</p>
+        </section>
+
+        <section id="dev-tool" class="view hidden">
+            <h2>Developer Tool</h2>
+            <p>Admin controls and user analytics.</p>
+        </section>
+
+        <section id="private-inv" class="view hidden">
+            <h2>Private Inventory</h2>
+            <div id="inv-content"></div>
+        </section>
+
+        <section id="public-comp" class="view hidden">
+            <h2>Public Companies</h2>
+            <div id="comp-content"></div>
+        </section>
+    </main>
+
     <script src="app.js"></script>
 </body>
 </html>
