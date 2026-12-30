@@ -1,9 +1,16 @@
 document.addEventListener('DOMContentLoaded', () => {
-    // إنشاء عنصر القايمة غير المرتب
     const list = document.createElement('ul');
-
-    // إضافة القايمة إلى جسم الصفحة
     document.body.appendChild(list);
 
-    // هنا نقدر نملأ القايمة بالبيانات مستقبلاً
+    const companies = [
+        { name: 'شركة النور للأدوية', date: '2027-01-10' },
+        { name: 'مؤسسة الشفاء فارما', date: '2027-01-15' },
+        { name: 'مستودع الأمل للتجارة', date: '2027-01-20' }
+    ];
+
+    companies.forEach(company => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span class="company-name">${company.name}</span> <span class="company-date">${company.date}</span>`;
+        list.appendChild(li);
+    });
 });
